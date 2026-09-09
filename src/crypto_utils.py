@@ -1,0 +1,244 @@
+import hashlib
+import os
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from reedsolo import RSCodec
+import secrets
+
+# ---------------------------------------------------------
+# Simulated Parameters for Elliptic Curve Cryptography
+# Using SECP256R1 as it's a standard curve supported widely
+# ---------------------------------------------------------
+class ECCurveSim:
+    @staticmethod
+    def generate_private_key():
+        """Generates a random private key x in Z_q*"""
+        return ec.generate_private_key(ec.SECP256R1())
+
+    @staticmethod
+    def derive_public_key(private_key):
+        """Computes x * P"""
+        return private_key.public_key()
+        
+    @staticmethod
+    def derive_shared_secret(private_key, peer_public_key):
+        """Computes a shared secret using ECDH"""
+        return private_key.exchange(ec.ECDH(), peer_public_key)
+
+    @staticmethod
+    def serialize_public_key(public_key):
+        return public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        ).decode('utf-8')
+
+    @staticmethod
+    def deserialize_public_key(pem_string):
+        return serialization.load_pem_public_key(pem_string.encode('utf-8'))
+
+# ---------------------------------------------------------
+# Hash Function h(.)
+# ---------------------------------------------------------
+def h(*args):
+    """
+    Simulates the paper's one-way collision-resistant hash function h(·).
+    Concatenates all string/bytes arguments securely using length-prefixing
+    and returns a SHA-256 byte digest.
+    """
+    hasher = hashlib.sha256()
+    for arg in args:
+        if isinstance(arg, str):
+            arg_bytes = arg.encode('utf-8')
+        elif isinstance(arg, bytes):
+            arg_bytes = arg
+        else:
+            arg_bytes = str(arg).encode('utf-8')
+            
+        # Length-prefixing to prevent concatenation collisions
+        hasher.update(len(arg_bytes).to_bytes(4, byteorder='big'))
+        hasher.update(arg_bytes)
+        
+    return hasher.digest()
+
+# ---------------------------------------------------------
+# Fuzzy Extractor Simulation (Gen & Rep)
+# ---------------------------------------------------------
+# True Fuzzy Extractor Settings (Code Offset Construction)
+FE_N = 32  # Biometric vector size (bytes)
+FE_ECC_SYMBOLS = 16 # Tolerates up to 8 byte errors out of 32
+FE_K = FE_N - FE_ECC_SYMBOLS
+rs_codec = RSCodec(FE_ECC_SYMBOLS)
+
+def Gen_BIO(bio_data):
+    """
+    Generates Biometric Key (r_i) and Helper Data (sigma_i).
+    Uses Reed-Solomon Code Offset construction for a True Fuzzy Extractor.
+    """
+    if isinstance(bio_data, str):
+        bio_bytes = bio_data.encode('utf-8')
+    else:
+        bio_bytes = bio_data
+        
+    # Pad or truncate to strictly N bytes
+    bio_bytes = bio_bytes.ljust(FE_N, b'\x00')[:FE_N]
+    
+    # Generate random message m
+    m = os.urandom(FE_K)
+    
+    # Encode into valid codeword c
+    c = bytes(rs_codec.encode(m))
+    
+    # Secure Sketch Helper data sigma_i = w XOR c
+    sigma_i = xor_bytes(bio_bytes, c)
+    
+    # Key r_i = Hash(c)
+    r_i = hashlib.sha256(c).digest()
+    
+    return r_i, sigma_i
+
+def Rep_BIO(bio_data_noisy, sigma_i):
+    """
+    Reproduces Biometric Key (r_i) from Noisy Biometric Input and Helper Data.
+    """
+    if isinstance(bio_data_noisy, str):
+        bio_bytes_noisy = bio_data_noisy.encode('utf-8')
+    else:
+        bio_bytes_noisy = bio_data_noisy
+        
+    bio_bytes_noisy = bio_bytes_noisy.ljust(FE_N, b'\x00')[:FE_N]
+    
+    # Compute noisy codeword c' = w' XOR sigma_i
+    c_prime = xor_bytes(bio_bytes_noisy, sigma_i)
+    
+    # Decode c' to recover original message m
+    try:
+        m, _, _ = rs_codec.decode(c_prime)
+    except Exception as e:
+        raise ValueError("Fuzzy Extractor Error: Too much noise in biometric data to recover key.")
+        
+    # Re-encode to get exact original error-free codeword c
+    c = bytes(rs_codec.encode(m))
+    
+    r_i = hashlib.sha256(c).digest()
+    return r_i
+
+# ---------------------------------------------------------
+# Symmetric Encryption ENC / DEC
+# ---------------------------------------------------------
+def derive_symmetric_key(key_material):
+    """Derive a 32-byte AES key from string/bytes key_material using HKDF"""
+    if isinstance(key_material, str):
+        key_material = key_material.encode('utf-8')
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b'metaverse-auth'
+    )
+    return hkdf.derive(key_material)
+
+def sym_ENC(key_material, plaintext_bytes):
+    """
+    Simulates ENC_K(Data). 
+    Uses AES-256-GCM. Returns (iv + ciphertext + tag) as raw bytes.
+    """
+    key = derive_symmetric_key(key_material)
+    iv = os.urandom(12)
+    cipher = Cipher(algorithms.AES(key), modes.GCM(iv))
+    encryptor = cipher.encryptor()
+    
+    if isinstance(plaintext_bytes, str):
+        plaintext_bytes = plaintext_bytes.encode('utf-8')
+        
+    ciphertext = encryptor.update(plaintext_bytes) + encryptor.finalize()
+    return iv + encryptor.tag + ciphertext
+
+def sym_DEC(key_material, encrypted_bytes):
+    """
+    Simulates DEC_K(Ciphertext). Returns decrypted bytes.
+    """
+    key = derive_symmetric_key(key_material)
+    
+    iv = encrypted_bytes[:12]
+    tag = encrypted_bytes[12:28]
+    ciphertext = encrypted_bytes[28:]
+    
+    cipher = Cipher(algorithms.AES(key), modes.GCM(iv, tag))
+    decryptor = cipher.decryptor()
+    plaintext = decryptor.update(ciphertext) + decryptor.finalize()
+    
+    return plaintext
+
+# ---------------------------------------------------------
+# Asymmetric Encryption ECIES
+# ---------------------------------------------------------
+def asym_ENC(peer_public_key, plaintext_bytes):
+    """
+    Encrypts data using Elliptic Curve Integrated Encryption Scheme (ECIES).
+    """
+    if isinstance(peer_public_key, str):
+        peer_public_key = ECCurveSim.deserialize_public_key(peer_public_key)
+        
+    ephemeral_private_key = ECCurveSim.generate_private_key()
+    ephemeral_public_key = ECCurveSim.derive_public_key(ephemeral_private_key)
+    
+    shared_secret = ECCurveSim.derive_shared_secret(ephemeral_private_key, peer_public_key)
+    
+    hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b'ecies-kdf')
+    symmetric_key = hkdf.derive(shared_secret)
+    
+    iv = os.urandom(12)
+    cipher = Cipher(algorithms.AES(symmetric_key), modes.GCM(iv))
+    encryptor = cipher.encryptor()
+    ciphertext = encryptor.update(plaintext_bytes) + encryptor.finalize()
+    
+    ephemeral_pub_bytes = ephemeral_public_key.public_bytes(
+        encoding=serialization.Encoding.X962, 
+        format=serialization.PublicFormat.CompressedPoint
+    )
+    
+    return ephemeral_pub_bytes + iv + encryptor.tag + ciphertext
+
+def asym_DEC(private_key, encrypted_bytes):
+    """
+    Decrypts ECIES encrypted data.
+    """
+    # X962 Compressed SECP256R1 points are exactly 33 bytes
+    ephemeral_pub_bytes = encrypted_bytes[:33]
+    iv = encrypted_bytes[33:45]
+    tag = encrypted_bytes[45:61]
+    ciphertext = encrypted_bytes[61:]
+    
+    ephemeral_public_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ephemeral_pub_bytes)
+    
+    shared_secret = ECCurveSim.derive_shared_secret(private_key, ephemeral_public_key)
+    
+    hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b'ecies-kdf')
+    symmetric_key = hkdf.derive(shared_secret)
+    
+    cipher = Cipher(algorithms.AES(symmetric_key), modes.GCM(iv, tag))
+    decryptor = cipher.decryptor()
+    return decryptor.update(ciphertext) + decryptor.finalize()
+
+# ---------------------------------------------------------
+# XOR string simulation (⊕)
+# ---------------------------------------------------------
+def xor_bytes(b1, b2):
+    """
+    Strict bitwise XOR on two byte arrays.
+    Enforces equal length or pads the shorter one to match.
+    """
+    if not isinstance(b1, bytes) or not isinstance(b2, bytes):
+        raise ValueError("xor_bytes requires bytes as input")
+        
+    max_len = max(len(b1), len(b2))
+    b1_padded = b1.ljust(max_len, b'\0') if len(b1) < max_len else b1
+    b2_padded = b2.ljust(max_len, b'\0') if len(b2) < max_len else b2
+    
+    return bytes(a ^ b for a, b in zip(b1_padded, b2_padded))
+
+def generate_random_nonce(length=16):
+    """Simulates selecting a random number x_i from Z_q*"""
+    return secrets.token_bytes(length)
