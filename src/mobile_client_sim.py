@@ -6,7 +6,8 @@ import os
 import requests
 
 from config import DEFAULT_PORT, NONCE_LEN, TS_WINDOW, DATA_DIR
-from crypto_utils import ECCurveSim, h, mask, asym_DEC, xor_bytes, generate_random_nonce, Gen_BIO, Rep_BIO
+from crypto_utils import ECCurveSim, h, mask, sym_ENC, sym_DEC, asym_DEC, xor_bytes, generate_random_nonce, Gen_BIO, Rep_BIO
+from avatar_sim import AvatarConfig
 from biometric_sim import create_biometric_template, rescan_biometric
 
 CLIENT_DB_FILE = os.path.join(DATA_DIR, 'client_db.json')
@@ -31,6 +32,19 @@ def fetch_params(server):
     resp.raise_for_status()
     return resp.json()
 
+def default_avatar_seed(avt_i):
+    """Deterministic avatar design for an avatar name when --avatar-seed is not given."""
+    return int.from_bytes(h("avatar-seed", avt_i)[:4], 'big')
+
+def sk_storage_key(ID_i, PW_i, r_i):
+    """Key protecting sk_i at rest; domain-separated from the h(ID_i || PW_i || r_i) mask."""
+    return h("sk_i-at-rest", ID_i, PW_i, r_i)
+
+def unlock_private_key(user, ID_i, PW_i, r_i):
+    """Recovers sk_i from the local DB. Raises on wrong credentials (AES-GCM tag check)."""
+    pem = sym_DEC(sk_storage_key(ID_i, PW_i, r_i), bytes.fromhex(user["enc_sk_i"]))
+    return ECCurveSim.deserialize_private_key(pem)
+
 def run_register(args):
     url = f"{base_url(args.server)}/api/register"
 
@@ -43,6 +57,8 @@ def run_register(args):
     ID_i = args.id
     PW_i = args.pw
     avt_i = args.avatar
+    avatar_seed = args.avatar_seed if args.avatar_seed is not None else default_avatar_seed(avt_i)
+    avatar = AvatarConfig.from_seed(avatar_seed)
 
     # Biometric Capture: Simulate face embedding from camera
     # Real pipeline: Camera -> Face Detection -> FaceNet/ArcFace -> 128-d vector -> Quantize -> 32 bytes
@@ -76,10 +92,13 @@ def run_register(args):
     payload = {
         "HID_i": HID_i_hex,
         "PK_i": PK_i_pem,
-        "avt_i": avt_i
+        "avt_i": avt_i,
+        # Avatar as presented in the XR registration session; SS_j captures Img_i from it
+        "avatar": avatar.to_dict()
     }
 
-    print(f"[*] Sending Registration Request to Server (HID_i, PK_i, avt_i)...")
+    print(f"  [+] Presenting avatar design (seed {avatar_seed}) for first-image capture...")
+    print(f"[*] Sending Registration Request to Server (HID_i, PK_i, avt_i, avatar)...")
     start_net = time.time()
     resp = requests.post(url, json=payload)
     net_time = time.time() - start_net
@@ -108,8 +127,10 @@ def run_register(args):
     HD1 = xor_bytes(D1, h(ID_i, PW_i, r_i))
     UG_i = h(RID_i, D1, PW_i, r_i, avt_i)
 
-    # Store ONLY what the paper specifies: {HID_i, sigma_i, avt_i, HRID_i, HD1, UG_i}
+    # Store what the paper specifies: {HID_i, sigma_i, avt_i, HRID_i, HD1, UG_i}
     # ID_i, PW_i, BIO_i are NEVER stored -- user must re-provide them at login.
+    # Deviation: sk_i is also kept, because avatar authentication needs D8 = D7 * sk_i,
+    # but only encrypted under a key derived from (ID_i, PW_i, r_i).
     # The face embedding seed is stored only for simulation (to re-generate the same face).
     print(f"  [+] Storing masked parameters securely in local device DB...")
     print(f"      NOTE: ID_i, PW_i, BIO_i are NOT stored (per paper's security model)")
@@ -121,6 +142,9 @@ def run_register(args):
         "HRID_i": HRID_i.hex(),
         "HD1": HD1.hex(),
         "UG_i": UG_i.hex(),
+        "enc_sk_i": sym_ENC(sk_storage_key(ID_i, PW_i, r_i), ECCurveSim.serialize_private_key(sk_i)).hex(),
+        # The user's own avatar design (public: it is rendered to everyone in the scene)
+        "avatar": avatar.to_dict(),
         # Simulation-only: store the embedding seed so login can re-generate
         # the same "face" with noise. In real life, the camera re-captures.
         "_sim_embedding_seed": args.bio_seed
@@ -285,6 +309,8 @@ def parse_args(argv):
     parser.add_argument('--id', default='user_01_avatar', help="Identity ID_i")
     parser.add_argument('--pw', default='SecretPass123', help="Password PW_i")
     parser.add_argument('--avatar', default='Avatar_ID_1001', help="Avatar identity avt_i")
+    parser.add_argument('--avatar-seed', type=int, default=None,
+                        help="Avatar design seed at registration (default: derived from --avatar)")
     parser.add_argument('--bio-seed', type=int, default=None,
                         help="Simulated face identity (register: default 42; login: default = enrolled face)")
     args = parser.parse_args(argv)
