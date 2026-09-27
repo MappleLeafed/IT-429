@@ -23,6 +23,8 @@ SESSION_TTL = 3600
 # avatar-to-avatar authentication, in seconds
 INTERACT_TIMEOUT = 30
 
-# Persistent state (databases, simulated blockchain, server keys)
-DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data'))
+# Persistent state (databases, simulated blockchain, server keys).
+# METAVERSE_AUTH_DATA_DIR overrides the location (the test suite uses a temp dir).
+DATA_DIR = os.path.abspath(os.environ.get('METAVERSE_AUTH_DATA_DIR')
+                           or os.path.join(os.path.dirname(__file__), '..', 'data'))
 os.makedirs(DATA_DIR, exist_ok=True)
