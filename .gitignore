@@ -1,3 +1,7 @@
 venv/
 __pycache__/
 *.pyc
+
+# Runtime state (databases, simulated blockchain, server keys)
+data/*
+!data/.gitkeep
