@@ -1,8 +1,8 @@
 import json
 import os
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'data')
-os.makedirs(DATA_DIR, exist_ok=True)
+from config import DATA_DIR
+
 BLOCKCHAIN_FILE = os.path.join(DATA_DIR, 'blockchain.json')
 
 class BlockchainSim:

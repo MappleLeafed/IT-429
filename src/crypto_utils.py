@@ -7,6 +7,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from reedsolo import RSCodec
 import secrets
 
+from config import NONCE_LEN
+
 # ---------------------------------------------------------
 # Simulated Parameters for Elliptic Curve Cryptography
 # Using SECP256R1 as it's a standard curve supported widely
@@ -38,6 +40,36 @@ class ECCurveSim:
     def deserialize_public_key(pem_string):
         return serialization.load_pem_public_key(pem_string.encode('utf-8'))
 
+    @staticmethod
+    def point_to_bytes(public_key):
+        """Compressed SEC1 encoding of a curve point (33 bytes), e.g. D5 = x6 * P"""
+        return public_key.public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.CompressedPoint
+        )
+
+    @staticmethod
+    def point_from_bytes(data):
+        """Parses a compressed point; raises ValueError if it is not on the curve."""
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), data)
+
+    @staticmethod
+    def private_scalar_bytes(private_key):
+        """Returns the secret scalar sk in Z_q as 32 big-endian bytes (for use inside h(.))"""
+        return private_key.private_numbers().private_value.to_bytes(32, 'big')
+
+    @staticmethod
+    def serialize_private_key(private_key):
+        return private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption()
+        )
+
+    @staticmethod
+    def deserialize_private_key(pem_bytes):
+        return serialization.load_pem_private_key(pem_bytes, password=None)
+
 # ---------------------------------------------------------
 # Hash Function h(.)
 # ---------------------------------------------------------
@@ -67,7 +99,11 @@ def h(*args):
 # ---------------------------------------------------------
 # True Fuzzy Extractor Settings (Code Offset Construction)
 FE_N = 32  # Biometric vector size (bytes)
-FE_ECC_SYMBOLS = 16 # Tolerates up to 8 byte errors out of 32
+# 20 parity symbols correct up to 10 byte errors out of 32, leaving FE_K = 12
+# random message bytes (96 bits) in each codeword. Chosen with eval/biometric_roc.py:
+# genuine re-scans rarely exceed 10 errors, impostors are never closer than ~18.
+FE_ECC_SYMBOLS = 20
+FE_T = FE_ECC_SYMBOLS // 2   # correctable byte errors
 FE_K = FE_N - FE_ECC_SYMBOLS
 rs_codec = RSCodec(FE_ECC_SYMBOLS)
 
@@ -227,18 +263,35 @@ def asym_DEC(private_key, encrypted_bytes):
 # ---------------------------------------------------------
 def xor_bytes(b1, b2):
     """
-    Strict bitwise XOR on two byte arrays.
-    Enforces equal length or pads the shorter one to match.
+    Strict bitwise XOR on two equal-length byte arrays.
+    Unequal lengths are rejected: zero-padding the shorter operand would
+    leave the tail of the longer one unmasked on the wire.
     """
     if not isinstance(b1, bytes) or not isinstance(b2, bytes):
         raise ValueError("xor_bytes requires bytes as input")
-        
-    max_len = max(len(b1), len(b2))
-    b1_padded = b1.ljust(max_len, b'\0') if len(b1) < max_len else b1
-    b2_padded = b2.ljust(max_len, b'\0') if len(b2) < max_len else b2
-    
-    return bytes(a ^ b for a, b in zip(b1_padded, b2_padded))
+    if len(b1) != len(b2):
+        raise ValueError(f"xor_bytes length mismatch: {len(b1)} != {len(b2)}")
 
-def generate_random_nonce(length=16):
-    """Simulates selecting a random number x_i from Z_q*"""
+    return bytes(a ^ b for a, b in zip(b1, b2))
+
+def h_mask(length, *args):
+    """
+    Expands h(args) to `length` bytes for XOR-masking values longer than one
+    digest (e.g. MS1 = (avt_i || x4) XOR h(RID_i || D1 || T1)).
+    Counter-mode expansion: h(0 || args) || h(1 || args) || ...
+    For length <= 32 the first block is still domain-separated from plain h().
+    """
+    out = b''
+    counter = 0
+    while len(out) < length:
+        out += h(counter.to_bytes(4, 'big'), *args)
+        counter += 1
+    return out[:length]
+
+def mask(data, *args):
+    """XOR `data` with h_mask(len(data), *args). Self-inverse: mask(mask(d, k), k) == d."""
+    return xor_bytes(data, h_mask(len(data), *args))
+
+def generate_random_nonce(length=NONCE_LEN):
+    """Simulates selecting a random number x_i from Z_q* (160 bits, paper Section VI-C)"""
     return secrets.token_bytes(length)

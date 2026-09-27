@@ -1,0 +1,10 @@
+venv/
+__pycache__/
+*.pyc
+
+# Runtime state (databases, simulated blockchain, server keys)
+data/*
+!data/.gitkeep
+
+# Benchmark output (machine-specific; regenerate with bench/*.py)
+bench/results/

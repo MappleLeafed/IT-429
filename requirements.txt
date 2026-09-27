@@ -1,3 +1,7 @@
 Flask
 requests
 cryptography
+reedsolo
+numpy
+matplotlib
+pytest
