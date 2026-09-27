@@ -3,3 +3,4 @@ requests
 cryptography
 reedsolo
 numpy
+pytest

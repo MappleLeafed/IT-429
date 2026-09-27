@@ -299,6 +299,13 @@ def scene_render(avt):
         scene[avt] = config.to_dict()
     return jsonify({"status": "rendered"})
 
+@app.route('/api/scene/<avt>', methods=['DELETE'])
+def scene_leave(avt):
+    """The avatar leaves the scene."""
+    with state_lock:
+        scene.pop(avt, None)
+    return jsonify({"status": "left"})
+
 @app.route('/api/scene/<avt>', methods=['GET'])
 def scene_view(avt):
     """What any observer sees when looking at avatar `avt` in the scene."""

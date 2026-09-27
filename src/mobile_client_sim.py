@@ -330,6 +330,12 @@ class Channel:
     def render(self, avatar_dict):
         requests.put(f"{self.url}/api/scene/{self.me}", json=avatar_dict, timeout=5).raise_for_status()
 
+    def leave(self):
+        try:
+            requests.delete(f"{self.url}/api/scene/{self.me}", timeout=5)
+        except requests.RequestException:
+            pass
+
     def capture(self, avt):
         """Looks at avatar `avt` in the scene and captures its appearance features Img."""
         resp = requests.get(f"{self.url}/api/scene/{avt}", timeout=5)
@@ -483,6 +489,8 @@ def run_interact(args):
     except (InteractionError, ValueError) as e:
         print(f"[ERROR] Avatar authentication failed: {e}")
         return False
+    finally:
+        ch.leave()
 
     print("\n[SUCCESS] Avatar-to-Avatar Mutual Authentication Complete!")
     print(f"  - Protocol Computation Time: {comp * 1000:.2f} ms")
