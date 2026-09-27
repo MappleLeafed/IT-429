@@ -48,60 +48,111 @@ eval/biometric_roc.py  fuzzy-extractor FRR/FAR calibration
 data/                  runtime state (git-ignored)
 ```
 
-## Setup
+## Quick start (Windows)
+
+All commands are run from the project folder in PowerShell or Command Prompt. They call
+`venv\Scripts\python` directly, so the virtual environment never needs to be activated
+(activation is often blocked by PowerShell's script execution policy).
+
+> **macOS / Linux:** use `venv/bin/python` instead of `venv\Scripts\python`, and forward
+> slashes in paths.
+
+### 1. One-time setup
+
+```bash
+cd "C:\path\to\IT-429"
+```
 
 ```bash
 python -m venv venv
-venv\Scripts\activate          # Windows;  source venv/bin/activate elsewhere
-pip install -r requirements.txt
 ```
-
-## Running the protocol
-
-Start the scenario server (it prints the LAN address for a phone client):
 
 ```bash
-python src/server.py
+venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-In another terminal, register two users. The server address is `IP` or `IP:PORT`.
+Clear any state left over from an older version of the code:
 
 ```bash
-python src/mobile_client_sim.py register 127.0.0.1 --user alice --id alice --pw pa --avatar AvtA --bio-seed 1
-python src/mobile_client_sim.py register 127.0.0.1 --user bob --id bob --pw pb --avatar AvtB --bio-seed 2
+venv\Scripts\python src\reset_state.py
 ```
 
-Log in (Phase IV-C):
+### 2. Start the server (terminal 1)
 
 ```bash
-python src/mobile_client_sim.py login 127.0.0.1 --user alice --id alice --pw pa
+venv\Scripts\python src\server.py
 ```
 
-Avatar-to-avatar authentication (Phase IV-D) runs as two processes. Bob listens:
+Leave it running. It prints the laptop's LAN IP, which a phone on the same Wi-Fi can use.
+Options: `--port` (default 5000), `--debug`.
+
+### 3. Register two users (terminal 2)
+
+The server address is `IP` or `IP:PORT`.
 
 ```bash
-python src/mobile_client_sim.py interact 127.0.0.1 --user bob --id bob --pw pb --listen
+venv\Scripts\python src\mobile_client_sim.py register 127.0.0.1 --user alice --id alice --pw pa --avatar AvtA --bio-seed 1
 ```
-
-Alice initiates:
 
 ```bash
-python src/mobile_client_sim.py interact 127.0.0.1 --user alice --id alice --pw pa --peer AvtB
+venv\Scripts\python src\mobile_client_sim.py register 127.0.0.1 --user bob --id bob --pw pb --avatar AvtB --bio-seed 2
 ```
 
-Both sides print the same `SK_ij` prefix on success. `interact` logs in first, so it
-needs the same credentials as `login`.
+### 4. Login and mutual authentication (Phase IV-C)
 
-Client options: `--user` (local profile name, never sent), `--id`, `--pw`, `--avatar`
-(avatar name `avt_i`), `--avatar-seed` (avatar design), `--bio-seed` (simulated face; at
-login, pass a different one to simulate an impostor). Server options: `--port`, `--debug`.
+```bash
+venv\Scripts\python src\mobile_client_sim.py login 127.0.0.1 --user alice --id alice --pw pa
+```
 
-Start over with `python src/reset_state.py` (`--keep-keys` keeps the server keypair).
+To see a failure, try `--pw wrong` (wrong password) or `--bio-seed 7` (someone else's face).
+
+### 5. Avatar-to-avatar authentication (Phase IV-D)
+
+This needs two terminals running together.
+
+**Terminal 2** — Bob waits for a request:
+
+```bash
+venv\Scripts\python src\mobile_client_sim.py interact 127.0.0.1 --user bob --id bob --pw pb --listen
+```
+
+**Terminal 3** — Alice starts the interaction (within 30 seconds of Bob starting):
+
+```bash
+venv\Scripts\python src\mobile_client_sim.py interact 127.0.0.1 --user alice --id alice --pw pa --peer AvtB
+```
+
+Both windows print `[SUCCESS]` and the same `SK_ij` value. `interact` logs in first, so
+it needs the same credentials as `login`.
+
+### Client options
+
+| Option | Meaning |
+|---|---|
+| `--user` | local profile name on the device (never sent to the server) |
+| `--id`, `--pw` | identity `ID_i` and password `PW_i` |
+| `--avatar` | avatar name `avt_i` (registration) |
+| `--avatar-seed` | avatar design (registration; default derived from the name) |
+| `--bio-seed` | simulated face; at login, a different value simulates an impostor |
+| `--listen` / `--peer AVT` | `interact`: act as responder / initiate with avatar `AVT` |
+
+### Troubleshooting
+
+- **`python` is not recognized:** use the launcher `py` instead (e.g. `py -m venv venv`).
+- **Garbled symbols or `UnicodeEncodeError` in the output:** set UTF-8 output once per
+  terminal — PowerShell: `$env:PYTHONIOENCODING="utf-8"`, Command Prompt:
+  `set PYTHONIOENCODING=utf-8`.
+- **Running the client on a phone:** use the IP the server printed instead of
+  `127.0.0.1`, and allow Python through Windows Firewall when prompted.
+- **Start over:** stop the server, run `venv\Scripts\python src\reset_state.py`
+  (`--keep-keys` keeps the server keypair), then start the server again.
+- **A login occasionally fails with a fuzzy extractor error:** the simulated face
+  re-scan was too noisy (~0.7% of attempts), just like a real re-scan. Run it again.
 
 ## Tests
 
 ```bash
-python -m pytest
+venv\Scripts\python -m pytest
 ```
 
 The suite runs a real server in-process against a temporary data directory
@@ -113,13 +164,15 @@ notifications; and MS5 replay.
 
 ## Performance evaluation
 
-```bash
-python bench/primitives.py --label laptop      # Table IV
-python bench/protocol.py --label laptop        # Table V (measured) + message/storage samples
-python bench/comm_cost.py                      # Table VI, memory (Table IX style)
-python bench/plots.py --label laptop           # Figs. 5 and 6
-python eval/biometric_roc.py                   # fuzzy-extractor calibration
-```
+Run these in order; each step reads the previous step's results.
+
+| Step | Command | Produces |
+|---|---|---|
+| 1 | `venv\Scripts\python bench\primitives.py --label laptop` | Table IV |
+| 2 | `venv\Scripts\python bench\protocol.py --label laptop` | Table V (measured), message/storage samples |
+| 3 | `venv\Scripts\python bench\comm_cost.py` | Table VI, memory (Table IX style) |
+| 4 | `venv\Scripts\python bench\plots.py --label laptop` | Figs. 5 and 6 |
+| — | `venv\Scripts\python eval\biometric_roc.py` | fuzzy-extractor calibration (independent) |
 
 Output goes to `bench/results/` (git-ignored). Use a different `--label` per device,
 e.g. `phone-termux` when running the client side on Android via Termux.
