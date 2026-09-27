@@ -395,8 +395,8 @@ def interact_initiate(session, ch, avt_j):
     # Step 4: on {Img_i, HID_j, avt_j}, prove possession of our commitment
     reply = ch.recv("reply", expect_from=avt_j)["body"]
     print(f"  [4] Received counterpart's capture of us; computing (D5, MS5)...")
+    PK_j = ch.lookup_pk(reply["HID_j"])            # network I/O, kept out of the timed section
     t0 = time.perf_counter()
-    PK_j = ch.lookup_pk(reply["HID_j"])
     FI_j, x3_i = split_commitment(sym_DEC(SK_i, D4))
     FI_i_prime = h(bytes.fromhex(reply["Img_i"]), x3_i)       # FI'_i = h(Img_i || x3)
     x6 = ECCurveSim.generate_private_key()
@@ -445,10 +445,11 @@ def interact_respond(session, ch):
     # Step 5: verify Ui, then answer
     msg = ch.recv("auth1", expect_from=avt_i)["body"]
     print(f"  [5] Received (D5, MS5, T4); verifying initiator...")
-    t0 = time.perf_counter()
     check_fresh(msg["T4"], "T4")
     if seen_before(avt_j, msg["MS5"], msg["T4"]):
         raise InteractionError("Replayed MS5 rejected")
+    PK_i = ch.lookup_pk(request_msg["HID_i"])      # I/O above is kept out of the timed section
+    t0 = time.perf_counter()
     FI_i, x3_j = split_commitment(sym_DEC(SK_j, D3))
     D5 = ECCurveSim.point_from_bytes(bytes.fromhex(msg["D5"]))
     D6 = ECCurveSim.derive_shared_secret(sk_j, D5)                      # D6 = D5 * sk_j
@@ -456,7 +457,6 @@ def interact_respond(session, ch):
         raise InteractionError("MS5 mismatch: initiator is not the genuine registered avatar")
     print(f"      [OK] MS5 verified -- {avt_i} authenticated.")
 
-    PK_i = ch.lookup_pk(request_msg["HID_i"])
     FI_j_prime = h(bytes.fromhex(request_msg["Img_j"]), x3_j)          # FI'_j = h(Img_j || x3)
     x7 = ECCurveSim.generate_private_key()
     D7 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x7))   # D7 = x7 * P
@@ -495,7 +495,7 @@ def run_interact(args):
     print("\n[SUCCESS] Avatar-to-Avatar Mutual Authentication Complete!")
     print(f"  - Protocol Computation Time: {comp * 1000:.2f} ms")
     print(f"  - Established Avatar Session Key (SK_ij): {SK_ij.hex()[:16]}...")
-    return {"SK_ij": SK_ij}
+    return {"SK_ij": SK_ij, "comp_ms": comp * 1000}
 
 
 def parse_args(argv):
