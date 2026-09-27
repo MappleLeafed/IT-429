@@ -9,14 +9,16 @@ Real-World Pipeline (what this simulates):
     → 128-dim float vector → Quantization → 32-byte compact representation
 
 The Fuzzy Extractor (Gen/Rep in crypto_utils.py) operates on these 32-byte
-quantized embeddings. Reed-Solomon coding tolerates up to 8 byte-level
+quantized embeddings. Reed-Solomon coding tolerates up to FE_T (10) byte-level
 errors, so the quantization and noise must be calibrated so that two
-scans of the SAME face differ by fewer than 8 bytes after quantization.
+scans of the SAME face differ by at most FE_T bytes after quantization.
 """
 
 import numpy as np
 import hashlib
 import os
+
+from crypto_utils import FE_T
 
 # ---------------------------------------------------------
 # Configuration
@@ -26,13 +28,14 @@ QUANTIZED_BYTES = 32     # Must match FE_N in crypto_utils.py
 DIMS_PER_BYTE = EMBEDDING_DIM // QUANTIZED_BYTES  # = 4 dims averaged per byte
 
 # Noise calibration: controls how much a re-scan differs from the original.
-# Calibrated via quantization testing:
-#   std=0.01 → ~1 byte error   (very stable, unrealistically clean sensor)
-#   std=0.02 → ~3 byte errors  (clean sensor, good lighting)
-#   std=0.025 → ~4-5 byte errors (realistic conditions)
-#   std=0.03 → ~6 byte errors  (noisy sensor, poor lighting — near RS limit)
-#   std=0.04+ → >8 byte errors (FE fails — user must re-scan)
-RESCAN_NOISE_STD = 0.025
+# Measured with eval/biometric_roc.py (3000 faces; FRR = P(errors > FE_T=10)):
+#   std=0.010 → mean 2.8 byte errors, FRR 0.0%
+#   std=0.015 → mean 4.2 byte errors, FRR ~0.2%
+#   std=0.018 → mean 5.0 byte errors, FRR ~0.6%   <- default
+#   std=0.020 → mean 5.4 byte errors, FRR ~1.1%
+#   std=0.025 → mean 6.7 byte errors, FRR ~6%    (noisy sensor, poor lighting)
+# Different faces differ by >= 18 bytes, so FAR is 0 at every setting.
+RESCAN_NOISE_STD = 0.018
 
 
 def generate_face_embedding(seed=None):
@@ -223,7 +226,7 @@ if __name__ == '__main__':
 
     for i in range(5):
         _, noisy_bio, errors, cos_sim = rescan_biometric(emb)
-        recoverable = "[OK] Yes" if errors <= 8 else "[FAIL] No (too noisy)"
+        recoverable = "[OK] Yes" if errors <= FE_T else "[FAIL] No (too noisy)"
         print(f"  {i+1:<10} {errors:<14} {cos_sim:<14.6f} {recoverable}")
 
     # Test with a DIFFERENT person
@@ -233,4 +236,4 @@ if __name__ == '__main__':
     diff_sim = compute_cosine_similarity(emb, emb2)
     print(f"  Byte Errors: {diff_errors}/32  (should be HIGH)")
     print(f"  Cosine Sim:  {diff_sim:.6f}  (should be LOW)")
-    print(f"  FE would recover same key? {'[FAIL] No (different person)' if diff_errors > 8 else '[WARN] Collision!'}")
+    print(f"  FE would recover same key? {'[FAIL] No (different person)' if diff_errors > FE_T else '[WARN] Collision!'}")

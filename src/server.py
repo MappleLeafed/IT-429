@@ -4,10 +4,11 @@ import time
 import json
 import os
 import socket
+import threading
 from flask import Flask, jsonify, request, render_template
 
 from config import SID_J, DEFAULT_PORT, NONCE_LEN, TS_WINDOW, SESSION_TTL, DATA_DIR
-from crypto_utils import ECCurveSim, h, mask, asym_ENC, generate_random_nonce
+from crypto_utils import ECCurveSim, h, mask, sym_ENC, asym_ENC, generate_random_nonce
 from blockchain_sim import BlockchainSim
 from avatar_sim import AvatarConfig, capture_appearance
 
@@ -132,6 +133,7 @@ def params():
     Public system parameters {Ep, q, G, P, PK_SSj, SID_j, h(.)} published after initialization.
     """
     return jsonify({
+        "server_time": time.time(),
         "curve": "secp256r1",
         "hash": "sha256",
         "SID_j": SID_J,
@@ -270,6 +272,124 @@ def login():
         "MS4": MS4_bytes.hex(),
         "T2": T2
     })
+
+# ---------------------------------------------------------
+# Phase 4 support: the shared virtual scene and the public channel
+# ---------------------------------------------------------
+# Neither is authenticated: the scene is whatever each client renders, and the
+# channel is a Dolev-Yao network the adversary can read, inject into and
+# replay on. All security comes from the protocol messages themselves.
+state_lock = threading.Lock()
+scene = {}       # avt -> avatar config as currently rendered in the scene
+mailboxes = {}   # avt -> list of {"type", "from", "body", "at"}
+
+def deliver(to, msg_type, sender, body):
+    with state_lock:
+        mailboxes.setdefault(to, []).append(
+            {"type": msg_type, "from": sender, "body": body, "at": time.time()})
+
+@app.route('/api/scene/<avt>', methods=['PUT'])
+def scene_render(avt):
+    """A client renders an avatar under the name `avt` (no authentication, as in a real scene)."""
+    try:
+        config = AvatarConfig.from_dict(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    with state_lock:
+        scene[avt] = config.to_dict()
+    return jsonify({"status": "rendered"})
+
+@app.route('/api/scene/<avt>', methods=['GET'])
+def scene_view(avt):
+    """What any observer sees when looking at avatar `avt` in the scene."""
+    with state_lock:
+        config = scene.get(avt)
+    if config is None:
+        return jsonify({"error": "Avatar not in scene"}), 404
+    return jsonify(config)
+
+@app.route('/api/channel/send', methods=['POST'])
+def channel_send():
+    req = request.json or {}
+    if not all(isinstance(req.get(k), str) for k in ("to", "from", "type")):
+        return jsonify({"error": "Malformed message"}), 400
+    deliver(req["to"], req["type"], req["from"], req.get("body"))
+    return jsonify({"status": "sent"})
+
+@app.route('/api/channel/recv', methods=['GET'])
+def channel_recv():
+    """Pops the oldest message of `type` for `to` that arrived after `since`."""
+    to, msg_type = request.args.get('to'), request.args.get('type')
+    since = float(request.args.get('since', 0))
+    with state_lock:
+        box = mailboxes.get(to, [])
+        for i, msg in enumerate(box):
+            if msg["type"] == msg_type and msg["at"] >= since:
+                return jsonify(box.pop(i))
+    return jsonify({}), 204
+
+@app.route('/api/blockchain/<HID>', methods=['GET'])
+def blockchain_read(HID):
+    """Public ledger read: PK for a pseudo-identity HID."""
+    PK = blockchain.retrieve(HID)
+    if PK is None:
+        return jsonify({"error": "HID not on chain"}), 404
+    return jsonify({"HID": HID, "PK": PK})
+
+def find_record_by_avatar(db, avt):
+    for rec in db.values():
+        if rec["avt_i"] == avt:
+            return rec
+    return None
+
+@app.route('/api/interact/notify', methods=['POST'])
+def interact_notify():
+    """
+    Phase 4, step 2: Ui notifies SS_j that it wants to interact with Uj.
+    Receives: {avt_i, avt_j, T, tag} with tag = h(SK_Ui-SSj || "notify" || avt_i || avt_j || T).
+    (The tag is our addition: the paper leaves the notification unauthenticated.)
+
+    SS_j distributes the registered first-image commitments, each encrypted
+    under the recipient's login session key:
+        D3 = ENC_{SK_Uj-SSj}(FI_i || x3_j)  -> Uj
+        D4 = ENC_{SK_Ui-SSj}(FI_j || x3_i)  -> Ui
+    Each party gets the counterpart's commitment plus its OWN nonce x3, so it
+    can recompute its own commitment from the image the counterpart captured.
+    """
+    req = request.json or {}
+    try:
+        avt_i, avt_j = str(req['avt_i']), str(req['avt_j'])
+        T = str(req['T'])
+        tag = bytes.fromhex(req['tag'])
+        T_val = float(T)
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Malformed notification"}), 400
+
+    print(f"\n[SERVER] --- Interaction notification: {avt_i} -> {avt_j} ---")
+    if abs(time.time() - T_val) > TS_WINDOW:
+        return jsonify({"error": "Timestamp expired"}), 401
+
+    sessions = load_sessions()
+    if avt_i not in sessions:
+        return jsonify({"error": "Initiator has no active session"}), 401
+    SK_i = bytes.fromhex(sessions[avt_i]["SK"])
+    if not hmac.compare_digest(h(SK_i, "notify", avt_i, avt_j, T), tag):
+        print("[SERVER] [ERROR] Notification tag invalid.")
+        return jsonify({"error": "Notification authentication failed"}), 401
+    if avt_j not in sessions:
+        return jsonify({"error": "Target avatar has no active session"}), 404
+    SK_j = bytes.fromhex(sessions[avt_j]["SK"])
+
+    db = load_db()
+    rec_i, rec_j = find_record_by_avatar(db, avt_i), find_record_by_avatar(db, avt_j)
+    FI_i, x3_i = bytes.fromhex(rec_i["FI_i"]), bytes.fromhex(rec_i["x3"])
+    FI_j, x3_j = bytes.fromhex(rec_j["FI_i"]), bytes.fromhex(rec_j["x3"])
+
+    print("  [SERVER] [+] Encrypting first-image commitments D3 -> Uj, D4 -> Ui...")
+    D3 = sym_ENC(SK_j, FI_i + x3_j)
+    D4 = sym_ENC(SK_i, FI_j + x3_i)
+    deliver(avt_j, "D3", "SS", {"D3": D3.hex(), "peer": avt_i})
+    return jsonify({"D4": D4.hex()})
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Scenario Server SS_j")

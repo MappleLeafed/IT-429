@@ -41,6 +41,19 @@ class ECCurveSim:
         return serialization.load_pem_public_key(pem_string.encode('utf-8'))
 
     @staticmethod
+    def point_to_bytes(public_key):
+        """Compressed SEC1 encoding of a curve point (33 bytes), e.g. D5 = x6 * P"""
+        return public_key.public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.CompressedPoint
+        )
+
+    @staticmethod
+    def point_from_bytes(data):
+        """Parses a compressed point; raises ValueError if it is not on the curve."""
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), data)
+
+    @staticmethod
     def private_scalar_bytes(private_key):
         """Returns the secret scalar sk in Z_q as 32 big-endian bytes (for use inside h(.))"""
         return private_key.private_numbers().private_value.to_bytes(32, 'big')
@@ -86,7 +99,11 @@ def h(*args):
 # ---------------------------------------------------------
 # True Fuzzy Extractor Settings (Code Offset Construction)
 FE_N = 32  # Biometric vector size (bytes)
-FE_ECC_SYMBOLS = 16 # Tolerates up to 8 byte errors out of 32
+# 20 parity symbols correct up to 10 byte errors out of 32, leaving FE_K = 12
+# random message bytes (96 bits) in each codeword. Chosen with eval/biometric_roc.py:
+# genuine re-scans rarely exceed 10 errors, impostors are never closer than ~18.
+FE_ECC_SYMBOLS = 20
+FE_T = FE_ECC_SYMBOLS // 2   # correctable byte errors
 FE_K = FE_N - FE_ECC_SYMBOLS
 rs_codec = RSCodec(FE_ECC_SYMBOLS)
 
