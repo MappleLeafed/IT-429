@@ -8,7 +8,7 @@ import sys
 
 from config import DATA_DIR
 
-STATE_FILES = ['server_db.json', 'client_db.json', 'blockchain.json']
+STATE_FILES = ['server_db.json', 'server_sessions.json', 'client_db.json', 'blockchain.json']
 KEY_FILES = ['server_keys.pem']
 
 if __name__ == '__main__':

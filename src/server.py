@@ -1,11 +1,12 @@
 import argparse
+import hmac
 import time
 import json
 import os
 import socket
 from flask import Flask, jsonify, request, render_template
 
-from config import SID_J, DEFAULT_PORT, NONCE_LEN, TS_WINDOW, DATA_DIR
+from config import SID_J, DEFAULT_PORT, NONCE_LEN, TS_WINDOW, SESSION_TTL, DATA_DIR
 from crypto_utils import ECCurveSim, h, mask, asym_ENC, generate_random_nonce
 from blockchain_sim import BlockchainSim
 from avatar_sim import AvatarConfig, capture_appearance
@@ -17,7 +18,11 @@ app = Flask(__name__)
 # ---------------------------------------------------------
 LOCAL_DB_FILE = os.path.join(DATA_DIR, 'server_db.json')
 SERVER_KEYS_FILE = os.path.join(DATA_DIR, 'server_keys.pem')
+SESSIONS_FILE = os.path.join(DATA_DIR, 'server_sessions.json')
 blockchain = BlockchainSim()
+
+# Replay cache: MS2 (hex) -> time after which it can no longer pass the freshness check
+seen_login_msgs = {}
 
 def load_db():
     if not os.path.exists(LOCAL_DB_FILE):
@@ -28,6 +33,57 @@ def load_db():
 def save_db(data):
     with open(LOCAL_DB_FILE, 'w') as f:
         json.dump(data, f, indent=4)
+
+def load_sessions():
+    if not os.path.exists(SESSIONS_FILE):
+        return {}
+    with open(SESSIONS_FILE, 'r') as f:
+        sessions = json.load(f)
+    now = time.time()
+    return {avt: s for avt, s in sessions.items() if s["expires"] > now}
+
+def save_session(avt_i, SK):
+    """Records SK_Ui-SSj for the avatar; the avatar authentication phase encrypts under it."""
+    sessions = load_sessions()
+    sessions[avt_i] = {"SK": SK.hex(), "expires": time.time() + SESSION_TTL}
+    with open(SESSIONS_FILE, 'w') as f:
+        json.dump(sessions, f, indent=4)
+
+def is_replay(MS2_hex, T1):
+    """True if this exact login message was already accepted within its freshness window."""
+    now = time.time()
+    for k in [k for k, until in seen_login_msgs.items() if until < now]:
+        del seen_login_msgs[k]
+    if MS2_hex in seen_login_msgs:
+        return True
+    seen_login_msgs[MS2_hex] = T1 + TS_WINDOW
+    return False
+
+def find_login_record(db, MS1_bytes, MS2_bytes, T1):
+    """
+    Identifies the user behind an anonymous login request {MS1, MS2, T1}.
+    For each registered (RID_i, D1), unmask MS1 and recompute MS2; only the
+    right record yields a match. No identifier crosses the public channel.
+    Returns (record, avt_i, x4) or None.
+    """
+    for rec in db.values():
+        RID_i = bytes.fromhex(rec["RID_i"])
+        D1 = bytes.fromhex(rec["D1"])
+        # (avt_i || x4) = MS1 XOR h(RID_i || D1 || T1)
+        avt_and_x4 = mask(MS1_bytes, RID_i, D1, T1)
+        # Format: [2-byte big-endian avt_len][avt_bytes][x4 (NONCE_LEN bytes)]
+        avt_len = int.from_bytes(avt_and_x4[:2], 'big')
+        if 2 + avt_len + NONCE_LEN != len(avt_and_x4):
+            continue
+        try:
+            avt_i = avt_and_x4[2:2 + avt_len].decode('utf-8')
+        except UnicodeDecodeError:
+            continue
+        x4 = avt_and_x4[2 + avt_len:]
+        # MS2' = h(RID_i || D1 || avt'_i || x'_4 || T1) =? MS2
+        if hmac.compare_digest(h(RID_i, D1, avt_i, x4, T1), MS2_bytes) and avt_i == rec["avt_i"]:
+            return rec, avt_i, x4
+    return None
 
 # ---------------------------------------------------------
 # Phase 1: Initialization (paper Section IV-A)
@@ -159,58 +215,37 @@ def register():
 def login():
     """
     Phase 3: Login & Authentication
-    Receives: {HID_i, MS1, MS2, T1}
+    Receives: {MS1, MS2, T1} -- exactly the paper's MSG1, with no plaintext identifier.
     """
-    req = request.json
-    HID_i = req.get('HID_i')
-    MS1 = req.get('MS1')
-    MS2 = req.get('MS2')
-    T1 = req.get('T1')
+    req = request.json or {}
+    try:
+        MS1_bytes = bytes.fromhex(req['MS1'])
+        MS2_bytes = bytes.fromhex(req['MS2'])
+        T1 = str(req['T1'])
+        T1_val = float(T1)
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Malformed login request"}), 400
 
-    print(f"\n[SERVER] --- Received Login Request for HID: {HID_i[:16]}... ---")
+    print("\n[SERVER] --- Received anonymous Login Request ---")
 
     print("  [SERVER] [+] Checking Timestamp freshness (T1)...")
-    if abs(time.time() - float(T1)) > TS_WINDOW:
+    if abs(time.time() - T1_val) > TS_WINDOW:
         print("[SERVER] [ERROR] Timestamp expired.")
         return jsonify({"error": "Timestamp expired"}), 401
 
-    db = load_db()
-    if HID_i not in db:
-        print("[SERVER] [ERROR] User not found.")
-        return jsonify({"error": "User not found"}), 404
-
-    user_record = db[HID_i]
-    RID_i = bytes.fromhex(user_record["RID_i"])
-    D1 = bytes.fromhex(user_record["D1"])
-    avt_i = user_record["avt_i"]
-
-    print("  [SERVER] [+] Recovering avatar payload (avt_i || x4) by XOR unmasking MS1...")
-    # (avt_i || x4) = MS1 XOR h(RID_i || D1 || T1)
-    avt_and_x4 = mask(bytes.fromhex(MS1), RID_i, D1, str(T1))
-
-    # Parse avt_i and x4 using length-prefix encoding
-    # Format: [2-byte big-endian avt_len][avt_bytes][x4_bytes]
-    avt_len = int.from_bytes(avt_and_x4[:2], 'big')
-    avt_i_recovered = avt_and_x4[2:2+avt_len].decode('utf-8', errors='replace')
-    x4_recovered = avt_and_x4[2+avt_len:2+avt_len+NONCE_LEN]
-
-    print(f"      Recovered avt_i: {avt_i_recovered}")
-    print(f"      Recovered x4: {x4_recovered.hex()[:16]}...")
-
-    # Verify MS2: MS2' = h(RID_i || D1 || avt'_i || x'_4 || T1) =? MS2
-    print("  [SERVER] [+] Computing MS2 internally and verifying against client's MS2...")
-    MS2_calc = h(RID_i, D1, avt_i_recovered, x4_recovered, str(T1))
-    MS2_received = bytes.fromhex(MS2)
-
-    if MS2_calc != MS2_received:
+    print("  [SERVER] [+] Unmasking MS1 and verifying MS2 against registered records...")
+    match = find_login_record(load_db(), MS1_bytes, MS2_bytes, T1)
+    if match is None:
         print("[SERVER] [ERROR] MS2 verification failed! Client authentication rejected.")
-        return jsonify({"error": "Authentication failed (MS2 mismatch)"}), 401
-    print("      [OK] MS2 verified -- Client authenticated successfully.")
+        return jsonify({"error": "Authentication failed"}), 401
+    user_record, avt_i, x4 = match
+    D1 = bytes.fromhex(user_record["D1"])
+    print(f"      [OK] MS2 verified -- Client authenticated as avatar {avt_i}.")
+    print(f"      Recovered x4: {x4.hex()[:16]}...")
 
-    # Verify recovered avatar matches stored record
-    if avt_i_recovered != avt_i:
-        print(f"[SERVER] [ERROR] Avatar mismatch! Expected: {avt_i}, Got: {avt_i_recovered}")
-        return jsonify({"error": "Avatar identity mismatch"}), 401
+    if is_replay(MS2_bytes.hex(), T1_val):
+        print("[SERVER] [ERROR] Replayed login message rejected.")
+        return jsonify({"error": "Replayed request"}), 401
 
     print("  [SERVER] [+] Generating server nonce (x5) and timestamp (T2)...")
     x5 = generate_random_nonce()
@@ -222,11 +257,12 @@ def login():
     MS3_bytes = mask(D2 + x5, avt_i, D1, T2)
 
     # SK = h(avt_i || x4 || D2 || x5 || SID_j || D1)
-    SK_Ui_SSj = h(avt_i, x4_recovered, D2, x5, SID_J, D1)
+    SK_Ui_SSj = h(avt_i, x4, D2, x5, SID_J, D1)
 
     # MS4 = h(D2 || x5 || D1 || SK || T2)
     MS4_bytes = h(D2, x5, D1, SK_Ui_SSj, T2)
 
+    save_session(avt_i, SK_Ui_SSj)
     print(f"      Session Key (SK): {SK_Ui_SSj.hex()[:16]}...")
     print("  [SERVER] [*] Login Accepted. Sending response to client.")
     return jsonify({

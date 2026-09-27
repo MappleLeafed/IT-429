@@ -16,6 +16,9 @@ NONCE_LEN = 20
 # Permissible time threshold (delta T) for timestamp freshness checks, in seconds
 TS_WINDOW = 30
 
+# Lifetime of a login session key SK_Ui-SSj on the server, in seconds
+SESSION_TTL = 3600
+
 # Persistent state (databases, simulated blockchain, server keys)
 DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data'))
 os.makedirs(DATA_DIR, exist_ok=True)
