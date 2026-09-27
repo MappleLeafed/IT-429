@@ -5,9 +5,9 @@ import json
 import os
 import requests
 
-from config import DEFAULT_PORT, NONCE_LEN, TS_WINDOW, DATA_DIR
-from crypto_utils import ECCurveSim, h, mask, sym_ENC, sym_DEC, asym_DEC, xor_bytes, generate_random_nonce, Gen_BIO, Rep_BIO
-from avatar_sim import AvatarConfig
+from config import DEFAULT_PORT, NONCE_LEN, TS_WINDOW, INTERACT_TIMEOUT, DATA_DIR
+from crypto_utils import FE_T, ECCurveSim, h, mask, sym_ENC, sym_DEC, asym_DEC, xor_bytes, generate_random_nonce, Gen_BIO, Rep_BIO
+from avatar_sim import AvatarConfig, capture_appearance
 from biometric_sim import create_biometric_template, rescan_biometric
 
 CLIENT_DB_FILE = os.path.join(DATA_DIR, 'client_db.json')
@@ -192,7 +192,7 @@ def run_login(args):
     print(f"      Re-scan quantized:  {noisy_bio.hex()[:32]}...")
     # Diagnostics only: a real device never sees the enrolled template, so the
     # Fuzzy Extractor alone decides whether the re-scan is close enough.
-    print(f"      [sim] Byte errors vs enrolment: {byte_errors}/32  (RS tolerance: <=8)")
+    print(f"      [sim] Byte errors vs enrolment: {byte_errors}/32  (RS tolerance: <={FE_T})")
     print(f"      [sim] Cosine similarity: {cosine_sim:.6f}  (same person: >0.85)")
 
     # Fuzzy Extractor: Rep(BIO'_i, sigma_i) -> r'_i
@@ -289,15 +289,206 @@ def run_login(args):
     print("\n[SUCCESS] Login & Mutual Auth Complete!")
     print(f"  - Computation Time: {(comp_time_1 + comp_time_2) * 1000:.2f} ms")
     print(f"  - Network/Server Time: {net_time * 1000:.2f} ms")
-    print(f"  - Biometric Errors Tolerated: {byte_errors}/8 bytes")
+    print(f"  - Biometric Errors Tolerated: {byte_errors}/{FE_T} bytes")
     print(f"  - Established Session Key (SK): {SK[:16]}...")
     # In-memory session state for the avatar authentication phase
     return {"avt_i": user["avt_i"], "HID_i": HID_i_hex, "SK": SK_bytes, "sk_i": sk_i, "avatar": user["avatar"]}
 
-def run_interact(args):
-    """Phase 4: Avatar-to-Avatar Authentication (paper Section IV-D)"""
-    print("[ERROR] Avatar-to-avatar authentication is not implemented yet (plan milestone M5).")
+# ---------------------------------------------------------
+# Phase 4: Avatar-to-Avatar Authentication (paper Section IV-D)
+# ---------------------------------------------------------
+REPLAY_FILE = os.path.join(DATA_DIR, 'client_replay.json')
+
+class InteractionError(Exception):
+    pass
+
+def seen_before(user, value_hex, T):
+    """Per-profile replay cache for MS5: rejects a value already accepted inside its window."""
+    cache = {}
+    if os.path.exists(REPLAY_FILE):
+        with open(REPLAY_FILE, 'r') as f:
+            cache = json.load(f)
+    now = time.time()
+    mine = {k: until for k, until in cache.get(user, {}).items() if until > now}
+    if value_hex in mine:
+        return True
+    mine[value_hex] = float(T) + TS_WINDOW
+    cache[user] = mine
+    with open(REPLAY_FILE, 'w') as f:
+        json.dump(cache, f)
     return False
+
+class Channel:
+    """Client view of the scene, the public channel and the blockchain, all hosted by SS_j."""
+
+    def __init__(self, server, me):
+        self.url = base_url(server)
+        self.me = me
+        # Only accept messages that arrive after we joined (server clock)
+        self.since = fetch_params(server)["server_time"]
+
+    def render(self, avatar_dict):
+        requests.put(f"{self.url}/api/scene/{self.me}", json=avatar_dict, timeout=5).raise_for_status()
+
+    def capture(self, avt):
+        """Looks at avatar `avt` in the scene and captures its appearance features Img."""
+        resp = requests.get(f"{self.url}/api/scene/{avt}", timeout=5)
+        if resp.status_code != 200:
+            raise InteractionError(f"Avatar {avt} is not visible in the scene")
+        return capture_appearance(AvatarConfig.from_dict(resp.json()))
+
+    def send(self, to, msg_type, body):
+        requests.post(f"{self.url}/api/channel/send",
+                      json={"to": to, "from": self.me, "type": msg_type, "body": body}, timeout=5).raise_for_status()
+
+    def recv(self, msg_type, expect_from=None, timeout=INTERACT_TIMEOUT):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            resp = requests.get(f"{self.url}/api/channel/recv",
+                                params={"to": self.me, "type": msg_type, "since": self.since}, timeout=5)
+            if resp.status_code == 200:
+                msg = resp.json()
+                if expect_from is None or msg["from"] == expect_from:
+                    return msg
+                print(f"      [!] Ignoring '{msg_type}' claiming to be from {msg['from']}")
+            else:
+                time.sleep(0.1)
+        raise InteractionError(f"Timed out waiting for '{msg_type}'")
+
+    def lookup_pk(self, HID):
+        """Retrieves PK from the blockchain using HID."""
+        resp = requests.get(f"{self.url}/api/blockchain/{HID}", timeout=5)
+        if resp.status_code != 200:
+            raise InteractionError("HID not found on blockchain")
+        return ECCurveSim.deserialize_public_key(resp.json()["PK"])
+
+def check_fresh(T, name):
+    if abs(time.time() - float(T)) > TS_WINDOW:
+        raise InteractionError(f"Timestamp {name} is not fresh")
+
+def split_commitment(plaintext):
+    """DEC(D3/D4) = FI (32 bytes) || x3 (NONCE_LEN bytes)"""
+    return plaintext[:32], plaintext[32:32 + NONCE_LEN]
+
+def interact_initiate(session, ch, avt_j):
+    """Ui's side: steps 1, 4 and 6."""
+    avt_i, SK_i, sk_i = session["avt_i"], session["SK"], session["sk_i"]
+    comp = 0.0
+
+    # Step 1: capture Img_j of avt_j and send the interaction request; notify SS_j
+    print(f"  [1] Capturing appearance Img_j of {avt_j} and sending interaction request...")
+    Img_j = ch.capture(avt_j)
+    ch.send(avt_j, "request", {"Img_j": Img_j.hex(), "HID_i": session["HID_i"], "avt_i": avt_i})
+    T = str(time.time())
+    resp = requests.post(f"{ch.url}/api/interact/notify", json={
+        "avt_i": avt_i, "avt_j": avt_j, "T": T, "tag": h(SK_i, "notify", avt_i, avt_j, T).hex()}, timeout=5)
+    if resp.status_code != 200:
+        raise InteractionError(f"SS_j refused notification: {resp.text.strip()}")
+    D4 = bytes.fromhex(resp.json()["D4"])
+
+    # Step 4: on {Img_i, HID_j, avt_j}, prove possession of our commitment
+    reply = ch.recv("reply", expect_from=avt_j)["body"]
+    print(f"  [4] Received counterpart's capture of us; computing (D5, MS5)...")
+    t0 = time.perf_counter()
+    PK_j = ch.lookup_pk(reply["HID_j"])
+    FI_j, x3_i = split_commitment(sym_DEC(SK_i, D4))
+    FI_i_prime = h(bytes.fromhex(reply["Img_i"]), x3_i)       # FI'_i = h(Img_i || x3)
+    x6 = ECCurveSim.generate_private_key()
+    D5 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x6))   # D5 = x6 * P
+    D6 = ECCurveSim.derive_shared_secret(x6, PK_j)                     # D6 = x6 * PK_j
+    T4 = str(time.time())
+    MS5 = h(avt_j, D6, FI_i_prime, T4)
+    comp += time.perf_counter() - t0
+    ch.send(avt_j, "auth1", {"D5": D5.hex(), "MS5": MS5.hex(), "T4": T4})
+
+    # Step 6: verify Uj
+    msg = ch.recv("auth2", expect_from=avt_j)["body"]
+    print(f"  [6] Received (D7, MS6, T5); verifying counterpart...")
+    t0 = time.perf_counter()
+    check_fresh(msg["T5"], "T5")
+    D7 = ECCurveSim.point_from_bytes(bytes.fromhex(msg["D7"]))
+    D8 = ECCurveSim.derive_shared_secret(sk_i, D7)                      # D8 = D7 * sk_i
+    SK_ij = h(D6, D8)
+    MS6_calc = h(avt_i, D8, SK_ij, FI_j, msg["T5"])
+    comp += time.perf_counter() - t0
+    if MS6_calc != bytes.fromhex(msg["MS6"]):
+        raise InteractionError("MS6 mismatch: counterpart is not the genuine registered avatar")
+    print(f"      [OK] MS6 verified -- {avt_j} authenticated.")
+    return SK_ij, comp
+
+def interact_respond(session, ch):
+    """Uj's side: steps 3 and 5."""
+    avt_j, SK_j, sk_j = session["avt_i"], session["SK"], session["sk_i"]
+    comp = 0.0
+
+    print(f"  [*] {avt_j} waiting for an interaction request...")
+    request_msg = ch.recv("request")["body"]
+    avt_i = request_msg["avt_i"]
+    print(f"  [*] Request from {avt_i}; waiting for D3 from SS_j...")
+    while True:
+        d3_msg = ch.recv("D3", expect_from="SS")["body"]
+        if d3_msg["peer"] == avt_i:
+            break
+    D3 = bytes.fromhex(d3_msg["D3"])
+
+    # Step 3: capture Img_i of avt_i and send it back
+    print(f"  [3] Capturing appearance Img_i of {avt_i} and replying...")
+    Img_i = ch.capture(avt_i)
+    ch.send(avt_i, "reply", {"Img_i": Img_i.hex(), "HID_j": session["HID_i"], "avt_j": avt_j})
+
+    # Step 5: verify Ui, then answer
+    msg = ch.recv("auth1", expect_from=avt_i)["body"]
+    print(f"  [5] Received (D5, MS5, T4); verifying initiator...")
+    t0 = time.perf_counter()
+    check_fresh(msg["T4"], "T4")
+    if seen_before(avt_j, msg["MS5"], msg["T4"]):
+        raise InteractionError("Replayed MS5 rejected")
+    FI_i, x3_j = split_commitment(sym_DEC(SK_j, D3))
+    D5 = ECCurveSim.point_from_bytes(bytes.fromhex(msg["D5"]))
+    D6 = ECCurveSim.derive_shared_secret(sk_j, D5)                      # D6 = D5 * sk_j
+    if h(avt_j, D6, FI_i, msg["T4"]) != bytes.fromhex(msg["MS5"]):
+        raise InteractionError("MS5 mismatch: initiator is not the genuine registered avatar")
+    print(f"      [OK] MS5 verified -- {avt_i} authenticated.")
+
+    PK_i = ch.lookup_pk(request_msg["HID_i"])
+    FI_j_prime = h(bytes.fromhex(request_msg["Img_j"]), x3_j)          # FI'_j = h(Img_j || x3)
+    x7 = ECCurveSim.generate_private_key()
+    D7 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x7))   # D7 = x7 * P
+    D8 = ECCurveSim.derive_shared_secret(x7, PK_i)                     # D8 = x7 * PK_i
+    SK_ij = h(D6, D8)
+    T5 = str(time.time())
+    MS6 = h(avt_i, D8, SK_ij, FI_j_prime, T5)
+    comp += time.perf_counter() - t0
+    ch.send(avt_i, "auth2", {"D7": D7.hex(), "MS6": MS6.hex(), "T5": T5})
+    return SK_ij, comp
+
+def run_interact(args):
+    """Logs in, joins the scene, then runs avatar authentication as initiator (--peer) or responder (--listen)."""
+    if bool(args.peer) == bool(args.listen):
+        print("[ERROR] interact needs exactly one of --peer AVATAR or --listen")
+        return False
+    session = run_login(args)
+    if not session:
+        return False
+
+    print(f"\n--- [PHASE 4: AVATAR AUTHENTICATION] ---")
+    ch = Channel(args.server, session["avt_i"])
+    ch.render(session["avatar"])
+    print(f"[*] {session['avt_i']} entered the scene.")
+    try:
+        if args.peer:
+            SK_ij, comp = interact_initiate(session, ch, args.peer)
+        else:
+            SK_ij, comp = interact_respond(session, ch)
+    except (InteractionError, ValueError) as e:
+        print(f"[ERROR] Avatar authentication failed: {e}")
+        return False
+
+    print("\n[SUCCESS] Avatar-to-Avatar Mutual Authentication Complete!")
+    print(f"  - Protocol Computation Time: {comp * 1000:.2f} ms")
+    print(f"  - Established Avatar Session Key (SK_ij): {SK_ij.hex()[:16]}...")
+    return {"SK_ij": SK_ij}
+
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Mobile Client (SD_i) simulator")
@@ -312,6 +503,8 @@ def parse_args(argv):
                         help="Avatar design seed at registration (default: derived from --avatar)")
     parser.add_argument('--bio-seed', type=int, default=None,
                         help="Simulated face identity (register: default 42; login: default = enrolled face)")
+    parser.add_argument('--peer', help="interact: avatar to authenticate with (initiator)")
+    parser.add_argument('--listen', action='store_true', help="interact: wait for a request (responder)")
     args = parser.parse_args(argv)
     if args.command == 'register' and args.bio_seed is None:
         args.bio_seed = 42

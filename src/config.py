@@ -19,6 +19,10 @@ TS_WINDOW = 30
 # Lifetime of a login session key SK_Ui-SSj on the server, in seconds
 SESSION_TTL = 3600
 
+# How long an avatar waits for its counterpart's next message during
+# avatar-to-avatar authentication, in seconds
+INTERACT_TIMEOUT = 30
+
 # Persistent state (databases, simulated blockchain, server keys)
 DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data'))
 os.makedirs(DATA_DIR, exist_ok=True)
