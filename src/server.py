@@ -8,6 +8,7 @@ from flask import Flask, jsonify, request, render_template
 from config import SID_J, DEFAULT_PORT, NONCE_LEN, TS_WINDOW, DATA_DIR
 from crypto_utils import ECCurveSim, h, mask, asym_ENC, generate_random_nonce
 from blockchain_sim import BlockchainSim
+from avatar_sim import AvatarConfig, capture_appearance
 
 app = Flask(__name__)
 
@@ -85,26 +86,39 @@ def params():
 def register():
     """
     Phase 2: User Registration
-    Receives: {HID_i, PK_i, avt_i}
+    Receives: {HID_i, PK_i, avt_i, avatar} over the (assumed) secure registration channel.
+    `avatar` is the avatar as presented in the XR registration session; SS_j
+    captures Img_i from it itself rather than trusting client-supplied bytes.
     """
-    req = request.json
+    req = request.json or {}
     HID_i = req.get('HID_i')
     PK_i_pem = req.get('PK_i')
     avt_i = req.get('avt_i')
+    if not all(isinstance(v, str) and v for v in (HID_i, PK_i_pem, avt_i)):
+        return jsonify({"error": "Missing HID_i, PK_i or avt_i"}), 400
 
     print(f"\n[SERVER] --- Received Registration Request for HID: {HID_i[:16]}... ---")
 
-    # In the paper, Img_i is captured directly from XR session. We'll mock it here.
-    Img_i = req.get('Img_i', f"MOCK_IMG_DATA_FOR_{avt_i}")
+    try:
+        avatar = AvatarConfig.from_dict(req.get('avatar') or {})
+        ECCurveSim.deserialize_public_key(PK_i_pem)
+    except ValueError as e:
+        print(f"[SERVER] [ERROR] {e}")
+        return jsonify({"error": str(e)}), 400
 
+    # Uniqueness of (avt_i, HID_i) against local records and the blockchain.
+    # The blockchain only holds (HID_i, PK_i), so avt_i can only be checked locally.
     db = load_db()
-    if HID_i in db:
+    if HID_i in db or any(rec["avt_i"] == avt_i for rec in db.values()):
         print("[SERVER] [ERROR] Avatar/Identity already registered locally.")
-        return jsonify({"error": "Avatar/Identity already registered locally"}), 400
+        return jsonify({"error": "Avatar/Identity already registered locally"}), 409
 
     if blockchain.retrieve(HID_i) is not None:
         print("[SERVER] [ERROR] Identity already anchored on Blockchain.")
-        return jsonify({"error": "Identity already anchored on Blockchain"}), 400
+        return jsonify({"error": "Identity already anchored on Blockchain"}), 409
+
+    print("  [SERVER] [+] Capturing rendered avatar appearance Img_i from the XR session...")
+    Img_i = capture_appearance(avatar)
 
     print("  [SERVER] [+] Generating nonces (x2, x3) and computing Server Identifiers (RID_i, D1)...")
     # Generate nonces
