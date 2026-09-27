@@ -172,7 +172,7 @@ def run_login(args):
     SID_j = fetch_params(args.server)["SID_j"]
 
     print(f"\n--- [PHASE 3: LOGIN & AUTHENTICATION] ---")
-    print(f"[*] Initiating Login for HID: {HID_i_hex[:16]}...")
+    print(f"[*] Initiating Login for profile '{args.user}' (HID stays on device)...")
 
     start_comp = time.time()
 
@@ -190,13 +190,10 @@ def run_login(args):
     print(f"  [+] Biometric Re-scan (simulating noisy face capture)...")
     print(f"      Original quantized: {original_bio.hex()[:32]}...")
     print(f"      Re-scan quantized:  {noisy_bio.hex()[:32]}...")
-    print(f"      Byte errors: {byte_errors}/32  (RS tolerance: <=8)")
-    print(f"      Cosine similarity: {cosine_sim:.6f}  (same person: >0.85)")
-
-    if byte_errors > 8:
-        print("[ERROR] Biometric re-scan too noisy! Fuzzy Extractor cannot recover key.")
-        print("        In real life, the user would be asked to re-scan.")
-        return False
+    # Diagnostics only: a real device never sees the enrolled template, so the
+    # Fuzzy Extractor alone decides whether the re-scan is close enough.
+    print(f"      [sim] Byte errors vs enrolment: {byte_errors}/32  (RS tolerance: <=8)")
+    print(f"      [sim] Cosine similarity: {cosine_sim:.6f}  (same person: >0.85)")
 
     # Fuzzy Extractor: Rep(BIO'_i, sigma_i) -> r'_i
     print(f"  [+] Running Fuzzy Extractor Rep(BIO'_i, sigma_i) to reproduce Biometric Key (r_i)...")
@@ -221,6 +218,7 @@ def run_login(args):
         print("        Wrong ID, password, or biometric. Aborting login.")
         return False
     print("      [OK] UG_i matches -- credentials verified locally.")
+    sk_i = unlock_private_key(user, ID_i, PW_i, r_i)
 
     print("  [+] Generating random nonce (x4) and constructing Login Payload (MS1, MS2, T1)...")
     x4 = generate_random_nonce()
@@ -235,8 +233,8 @@ def run_login(args):
 
     comp_time_1 = time.time() - start_comp
 
+    # MSG1 = {MS1, MS2, T1}: no identifier is sent, so logins are unlinkable
     payload = {
-        "HID_i": HID_i_hex,
         "MS1": MS1.hex(),
         "MS2": MS2.hex(),
         "T1": T1
@@ -293,7 +291,8 @@ def run_login(args):
     print(f"  - Network/Server Time: {net_time * 1000:.2f} ms")
     print(f"  - Biometric Errors Tolerated: {byte_errors}/8 bytes")
     print(f"  - Established Session Key (SK): {SK[:16]}...")
-    return True
+    # In-memory session state for the avatar authentication phase
+    return {"avt_i": user["avt_i"], "HID_i": HID_i_hex, "SK": SK_bytes, "sk_i": sk_i, "avatar": user["avatar"]}
 
 def run_interact(args):
     """Phase 4: Avatar-to-Avatar Authentication (paper Section IV-D)"""
