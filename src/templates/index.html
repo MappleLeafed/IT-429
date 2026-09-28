@@ -1,280 +1,296 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Metaverse Avatar Auth</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --primary: #6366f1;
-            --primary-glow: rgba(99, 102, 241, 0.5);
-            --secondary: #ec4899;
-            --bg-color: #0f172a;
-            --glass-bg: rgba(30, 41, 59, 0.7);
-            --glass-border: rgba(255, 255, 255, 0.1);
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Outfit', sans-serif;
-        }
-
-        body {
-            background-color: var(--bg-color);
-            background-image: 
-                radial-gradient(circle at 15% 50%, rgba(99, 102, 241, 0.15), transparent 25%),
-                radial-gradient(circle at 85% 30%, rgba(236, 72, 153, 0.15), transparent 25%);
-            color: var(--text-main);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            overflow: hidden;
-            position: relative;
-        }
-
-        /* Animated background mesh */
-        .mesh-bg {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: -1;
-            opacity: 0.4;
-            background-size: 50px 50px;
-            background-image: 
-                linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
-                linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
-            animation: meshMove 20s linear infinite;
-        }
-
-        @keyframes meshMove {
-            0% { transform: translateY(0); }
-            100% { transform: translateY(50px); }
-        }
-
-        .container {
-            width: 90%;
-            max-width: 400px;
-            padding: 2.5rem;
-            background: var(--glass-bg);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            border-radius: 24px;
-            border: 1px solid var(--glass-border);
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-            text-align: center;
-            transform: translateY(20px);
-            opacity: 0;
-            animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-
-        @keyframes fadeUp {
-            to {
-                transform: translateY(0);
-                opacity: 1;
-            }
-        }
-
-        .logo-container {
-            width: 80px;
-            height: 80px;
-            margin: 0 auto 1.5rem;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 0 20px var(--primary-glow);
-            position: relative;
-        }
-
-        .logo-container::after {
-            content: '';
-            position: absolute;
-            width: 100%;
-            height: 100%;
-            border-radius: 50%;
-            border: 2px solid rgba(255, 255, 255, 0.5);
-            animation: pulse 2s infinite ease-out;
-        }
-
-        @keyframes pulse {
-            0% { transform: scale(1); opacity: 1; }
-            100% { transform: scale(1.5); opacity: 0; }
-        }
-
-        .logo-icon {
-            width: 40px;
-            height: 40px;
-            fill: white;
-        }
-
-        h1 {
-            font-size: 1.8rem;
-            font-weight: 800;
-            margin-bottom: 0.5rem;
-            background: linear-gradient(to right, #fff, #a5b4fc);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-
-        p.subtitle {
-            color: var(--text-muted);
-            font-size: 0.95rem;
-            margin-bottom: 2rem;
-            line-height: 1.5;
-        }
-
-        .status-box {
-            background: rgba(0, 0, 0, 0.3);
-            border: 1px solid rgba(255, 255, 255, 0.05);
-            border-radius: 12px;
-            padding: 1rem;
-            margin-bottom: 2rem;
-            transition: all 0.3s ease;
-        }
-
-        .status-text {
-            font-size: 0.9rem;
-            font-weight: 600;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-        }
-
-        .status-dot {
-            width: 8px;
-            height: 8px;
-            background-color: #ef4444; /* red initially */
-            border-radius: 50%;
-            box-shadow: 0 0 8px #ef4444;
-            transition: all 0.3s ease;
-        }
-
-        .status-dot.connected {
-            background-color: #10b981;
-            box-shadow: 0 0 8px #10b981;
-        }
-
-        .btn {
-            width: 100%;
-            padding: 1rem;
-            border: none;
-            border-radius: 12px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            color: white;
-            font-size: 1rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: transform 0.2s, box-shadow 0.2s;
-            position: relative;
-            overflow: hidden;
-            box-shadow: 0 4px 15px rgba(99, 102, 241, 0.3);
-        }
-
-        .btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 8px 25px rgba(99, 102, 241, 0.4);
-        }
-
-        .btn:active {
-            transform: translateY(1px);
-        }
-
-        .btn::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: -100%;
-            width: 100%;
-            height: 100%;
-            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
-            transition: left 0.5s ease;
-        }
-
-        .btn:hover::before {
-            left: 100%;
-        }
-        
-        .footer {
-            margin-top: 1.5rem;
-            font-size: 0.8rem;
-            color: var(--text-muted);
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scenario Server Console</title>
+<style>
+  :root{
+    --surface:#fcfcfb; --card:#ffffff; --ink:#0b0b0b; --ink2:#52514e;
+    --grid:#e4e3df; --muted:#b4b3ad;
+    --brand:#2a78d6; --accent:#eb6834; --ok:#2f8f5b; --bad:#c4453f; --radius:14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --surface:#141414; --card:#1c1c1c; --ink:#f4f4f2; --ink2:#a3a29e;
+      --grid:#2e2e2c; --muted:#6b6a66;
+      --brand:#68a6ee; --accent:#f08a5d; --ok:#5cbd87; --bad:#e2736c;
+    }
+  }
+  :root[data-theme="dark"]{
+    --surface:#141414; --card:#1c1c1c; --ink:#f4f4f2; --ink2:#a3a29e;
+    --grid:#2e2e2c; --muted:#6b6a66; --brand:#68a6ee; --accent:#f08a5d; --ok:#5cbd87; --bad:#e2736c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+    padding:0 20px 40px}
+  .wrap{max-width:1400px;margin-inline:auto}
+  header{position:sticky;top:0;background:var(--surface);z-index:5;
+    padding:18px 0 12px;border-bottom:1px solid var(--grid);margin-bottom:18px}
+  .top{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  h1{font-size:19px;margin:0;letter-spacing:-.01em}
+  .sub{color:var(--ink2);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block;margin-right:6px}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--bad)}
+  .grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
+  @media (max-width:1000px){ .grid{grid-template-columns:1fr} }
+  .card{background:var(--card);border:1px solid var(--grid);border-radius:var(--radius);
+    padding:16px;margin-bottom:16px}
+  .card h2{font-size:12px;margin:0 0 4px;color:var(--ink2);font-weight:600;
+    text-transform:uppercase;letter-spacing:.07em}
+  .card .note{font-size:12px;color:var(--ink2);margin:0 0 14px}
+  table{width:100%;border-collapse:collapse;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+  th{text-align:left;color:var(--ink2);font-weight:600;padding:5px 8px 5px 0;
+    border-bottom:1px solid var(--grid);white-space:nowrap}
+  td{padding:5px 8px 5px 0;border-bottom:1px solid var(--grid);overflow-wrap:anywhere;vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  .scene{display:flex;gap:12px;flex-wrap:wrap;min-height:120px;align-items:flex-start}
+  .who{width:128px;border:1px solid var(--grid);border-radius:12px;padding:8px;background:var(--surface)}
+  .who img{width:100%;display:block}
+  .empty{color:var(--ink2);font-style:italic;font-size:13px;padding:16px 0}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600}
+  .pill.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+  .pill.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+  .pill.n{background:color-mix(in srgb,var(--brand) 14%,transparent);color:var(--brand)}
+  #wire{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+    max-height:340px;overflow:auto;border:1px solid var(--grid);border-radius:10px;padding:10px;
+    background:var(--surface)}
+  .ev{display:grid;grid-template-columns:62px 42px 1fr;gap:8px;padding:2.5px 0;align-items:baseline}
+  .ev .ph{color:var(--brand);font-weight:700}
+  .ev .st{color:var(--ok)} .ev .st.e{color:var(--bad)}
+  .ev .lb{color:var(--ink2);overflow-wrap:anywhere}
+  .never{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .never code{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);
+    padding:2px 8px;border-radius:6px;font-size:11px}
+  .have{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .have code{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);
+    padding:2px 8px;border-radius:6px;font-size:11px}
+  button{padding:9px 12px;border:1px solid var(--grid);border-radius:9px;background:var(--surface);
+    color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
+  button:hover{border-color:var(--brand)}
+  button.danger{border-color:color-mix(in srgb,var(--bad) 40%,var(--grid));color:var(--bad)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .atk{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+  .atkrow{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  select,input{padding:8px 10px;border:1px solid var(--grid);border-radius:9px;
+    background:var(--surface);color:var(--ink);font:inherit;font-size:12.5px}
+  #atkout{margin-top:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+  .res{border-left:3px solid var(--grid);padding:8px 0 8px 10px;margin-bottom:8px}
+  .res.ok{border-color:var(--ok)} .res.bad{border-color:var(--bad)}
+  .res .hd{font-weight:700;margin-bottom:3px}
+  .hexpair{display:grid;grid-template-columns:70px 1fr;gap:4px 8px;margin-top:6px}
+  .hexpair span{color:var(--ink2)}
+  .diff b{color:var(--bad);font-weight:700}
+</style>
 </head>
 <body>
-    <div class="mesh-bg"></div>
-    
-    <div class="container">
-        <div class="logo-container">
-            <!-- Simple SVG Icon representing Avatar/Eye -->
-            <svg class="logo-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
-            </svg>
-        </div>
-        
-        <h1>Avatar Auth</h1>
-        <p class="subtitle">Privacy-Preserving Metaverse Authentication</p>
-        
-        <div class="status-box" id="statusBox">
-            <div class="status-text">
-                <div class="status-dot" id="statusDot"></div>
-                <span id="statusMessage">Checking connection...</span>
-            </div>
-        </div>
-        
-        <button class="btn" id="pingBtn" onclick="testConnection()">Test Connection</button>
-        
-        <div class="footer">
-            Scenario Server Connected
-        </div>
+<div class="wrap">
+<header>
+  <div class="top">
+    <div>
+      <h1>Scenario Server SS<sub>j</sub></h1>
+      <div class="sub" id="sid">—</div>
     </div>
+    <div class="sub"><span class="dot" id="dot"></span><span id="stat">connecting…</span></div>
+  </div>
+</header>
 
-    <script>
-        async function testConnection() {
-            const statusDot = document.getElementById('statusDot');
-            const statusMessage = document.getElementById('statusMessage');
-            const btn = document.getElementById('pingBtn');
-            
-            btn.innerHTML = 'Pinging...';
-            btn.style.opacity = '0.7';
-            
-            try {
-                // Since this page is served from the laptop, we can just fetch relative paths
-                const response = await fetch('/api/ping');
-                const data = await response.json();
-                
-                if (data.status === 'success') {
-                    statusDot.classList.add('connected');
-                    statusMessage.innerText = data.message;
-                    statusMessage.style.color = '#10b981';
-                }
-            } catch (error) {
-                statusDot.classList.remove('connected');
-                statusMessage.innerText = 'Connection Failed';
-                statusMessage.style.color = '#ef4444';
-            } finally {
-                setTimeout(() => {
-                    btn.innerHTML = 'Test Connection';
-                    btn.style.opacity = '1';
-                }, 500);
-            }
-        }
+<div class="grid">
+  <div>
+    <section class="card">
+      <h2>Scene</h2>
+      <p class="note">Avatars currently rendered in this metaverse scenario. Appearance is
+        captured from here during avatar-to-avatar authentication.</p>
+      <div class="scene" id="scene"><div class="empty">Nobody in the scene.</div></div>
+    </section>
 
-        // Auto-test on load
-        window.onload = testConnection;
-    </script>
+    <section class="card">
+      <h2>What this server stores</h2>
+      <p class="note">Per registered user, SS<sub>j</sub> keeps only the values below. The
+        first-image commitment FI<sub>i</sub> and its nonce x<sub>3</sub> never leave this machine.</p>
+      <table id="dbtable"><tbody><tr><td class="empty">No registrations yet.</td></tr></tbody></table>
+      <div class="have" id="havefields"></div>
+      <p class="note" style="margin:14px 0 0">Never present on this server, at any point:</p>
+      <div class="never" id="neverfields"></div>
+    </section>
+
+    <section class="card">
+      <h2>Blockchain ledger</h2>
+      <p class="note">Two fields per user and nothing else &mdash; which is what makes activity
+        across different scenario servers unlinkable.</p>
+      <table id="chain"><tbody><tr><td class="empty">Ledger empty.</td></tr></tbody></table>
+    </section>
+  </div>
+
+  <div>
+    <section class="card">
+      <h2>Attacks</h2>
+      <p class="note">Each button performs a real attack from the paper's threat model against
+        this server's public API, and reports what happened.</p>
+      <div class="atk">
+        <button class="danger" data-atk="clone">Clone registration</button>
+        <button class="danger" data-atk="tamper">Tampered login</button>
+        <button class="danger" data-atk="stale">Stale timestamp</button>
+        <button class="danger" data-atk="notify">Forged notification</button>
+      </div>
+      <div class="atkrow">
+        <button class="danger" data-atk="replay">Replay a login</button>
+        <span class="sub">captured from device</span>
+        <input id="devport" value="127.0.0.1:5101" size="16">
+      </div>
+      <div class="atkrow">
+        <button class="danger" data-atk="deepfake">Deepfake an avatar</button>
+        <select id="dfavt"></select>
+        <select id="dferr">
+          <option value="0.01">1% reconstruction error</option>
+          <option value="0.001">0.1% (very close)</option>
+          <option value="0">0% (perfect visual clone)</option>
+        </select>
+      </div>
+      <div id="atkout"></div>
+    </section>
+
+    <section class="card">
+      <h2>Protocol traffic</h2>
+      <p class="note">Every request reaching this server, labelled with its phase in the paper.</p>
+      <div id="wire"><div class="empty">Waiting…</div></div>
+    </section>
+  </div>
+</div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+function esc(s){ return String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+function shortHex(h,n){ return !h ? '—' : (h.length>n*2 ? h.slice(0,n)+'…'+h.slice(-4) : h); }
+function clock(t){ return new Date(t*1000).toLocaleTimeString('en-GB', {hour12:false}); }
+
+let lastScene = '';
+
+function renderScene(scene){
+  const names = Object.keys(scene||{}).sort();
+  const sig = names.join(',') + '|' + JSON.stringify(scene).length;
+  const box = $('#scene');
+  if (!names.length){ box.innerHTML = '<div class="empty">Nobody in the scene.</div>'; }
+  else if (sig !== lastScene){
+    box.innerHTML = names.map(a =>
+      `<div class="who"><img src="/api/avatar.svg?avt=${encodeURIComponent(a)}&uid=${encodeURIComponent(a)}&_=${Date.now()}" alt="${esc(a)}"></div>`
+    ).join('');
+  }
+  lastScene = sig;
+  const sel = $('#dfavt'), cur = sel.value;
+  sel.innerHTML = names.map(a=>`<option>${esc(a)}</option>`).join('') ||
+                  '<option value="">(scene empty)</option>';
+  if (names.includes(cur)) sel.value = cur;
+}
+
+function renderDb(rows, fields, never){
+  const t = $('#dbtable');
+  if (!rows.length){ t.innerHTML = '<tbody><tr><td class="empty">No registrations yet.</td></tr></tbody>'; }
+  else {
+    const cols = ['avt_i','HID_i','RID_i','D1','FI_i','x3'];
+    t.innerHTML = '<thead><tr>' + cols.map(c=>`<th>${c}</th>`).join('') + '</tr></thead><tbody>' +
+      rows.map(r => '<tr>' + cols.map(c =>
+        `<td>${esc(c==='avt_i' ? (r[c]||'—') : shortHex(r[c], 8))}</td>`).join('') + '</tr>').join('') +
+      '</tbody>';
+  }
+  $('#havefields').innerHTML = (fields||[]).map(f=>`<code>${esc(f)}</code>`).join('');
+  $('#neverfields').innerHTML = (never||[]).map(f=>`<code>${esc(f)}</code>`).join('');
+}
+
+function renderChain(entries){
+  const t = $('#chain');
+  if (!entries.length){ t.innerHTML = '<tbody><tr><td class="empty">Ledger empty.</td></tr></tbody>'; return; }
+  t.innerHTML = '<thead><tr><th>HID_i</th><th>PK_i</th><th>size</th></tr></thead><tbody>' +
+    entries.map(e => `<tr><td>${esc(shortHex(e.HID,10))}</td>` +
+      `<td>${esc((e.PK||'').replace(/-----[A-Z ]+-----/g,'').replace(/\s+/g,'').slice(0,26))}…</td>` +
+      `<td>${e.PK_pem_bits} bits</td></tr>`).join('') + '</tbody>';
+}
+
+function renderWire(events){
+  const box = $('#wire');
+  if (!events || !events.length){ box.innerHTML='<div class="empty">Waiting…</div>'; return; }
+  const near = box.scrollTop + box.clientHeight > box.scrollHeight - 40;
+  box.innerHTML = events.slice(-60).map(e => `
+    <div class="ev">
+      <span class="sub">${clock(e.at)}</span>
+      <span class="ph">${esc(e.phase||'')}</span>
+      <span class="lb"><span class="st ${e.ok?'':'e'}">${e.status}</span> ${esc(e.label)}</span>
+    </div>`).join('');
+  if (near) box.scrollTop = box.scrollHeight;
+}
+
+function diffHex(a, b){
+  let out = '';
+  for (let i = 0; i < a.length; i += 2){
+    const pa = a.slice(i,i+2), pb = (b||'').slice(i,i+2);
+    out += pa === pb ? pa : `<b>${pb || '··'}</b>`;
+  }
+  return out;
+}
+
+function showResult(d){
+  const box = $('#atkout');
+  let html;
+  if (d.kind === 'deepfake' && d.Img_forged){
+    html = `<div class="res bad">
+      <div class="hd">Deepfake swapped into the scene &mdash; ${d.bytes_differing} of ${d.bytes_total} appearance bytes differ</div>
+      <div class="hexpair diff">
+        <span>genuine</span><span>${esc(d.Img_genuine)}</span>
+        <span>forged</span><span>${diffHex(d.Img_genuine, d.Img_forged)}</span>
+      </div>
+      <div style="margin-top:8px;color:var(--ink2)">FI'<sub>i</sub> = h(Img'<sub>i</sub> ‖ x<sub>3</sub>) no longer matches the stored
+      commitment. Authenticate against ${esc(d.avt)} now &mdash; it must fail.</div>
+    </div>`;
+  } else if (d.error){
+    html = `<div class="res"><div class="hd">${esc(d.error)}</div></div>`;
+  } else {
+    const blocked = d.verdict === 'blocked';
+    html = `<div class="res ${blocked?'ok':'bad'}">
+      <div class="hd">${esc(d.kind)} &middot; <span class="pill ${blocked?'ok':'bad'}">${esc(d.verdict)}</span></div>
+      <div>HTTP ${d.http_status}${d.age_seconds!==undefined?` &middot; replayed ${d.age_seconds}s after capture`:''}</div>
+      <div style="color:var(--ink2);margin-top:3px">${esc(d.server_said||'')}</div>
+    </div>`;
+  }
+  box.innerHTML = html + box.innerHTML;
+}
+
+async function runAttack(kind, btn){
+  btn.disabled = true;
+  const body = {};
+  if (kind === 'deepfake'){ body.avt = $('#dfavt').value; body.rel_error = $('#dferr').value; }
+  if (kind === 'replay'){ body.device = $('#devport').value.trim(); }
+  try {
+    const r = await fetch('/api/attack/' + kind, {method:'POST',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    showResult(await r.json());
+  } catch(e){ showResult({error: String(e)}); }
+  btn.disabled = false;
+  poll();
+}
+
+document.querySelectorAll('button[data-atk]').forEach(b => {
+  b.onclick = () => runAttack(b.dataset.atk, b);
+});
+
+async function poll(){
+  try{
+    const d = await (await fetch('/api/observer')).json();
+    $('#dot').className = 'dot on';
+    $('#stat').textContent = `${d.sessions.length} active session${d.sessions.length===1?'':'s'}`;
+    $('#sid').textContent = d.SID_j;
+    renderScene(d.scene);
+    renderDb(d.server_db, d.server_fields, d.never_stored);
+    renderChain(d.blockchain);
+    renderWire(d.events);
+  }catch(e){
+    $('#dot').className = 'dot off';
+    $('#stat').textContent = 'server unreachable';
+  }
+}
+poll();
+setInterval(poll, 1500);
+</script>
 </body>
 </html>

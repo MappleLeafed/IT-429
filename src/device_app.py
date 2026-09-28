@@ -1,0 +1,441 @@
+"""
+Device Agent -- the user's smart device SD_i (paper Section IV)
+===============================================================
+A small web app that IS the user's device. It serves the device UI to a phone
+browser and performs every client-side operation locally, exactly as
+mobile_client_sim.py does on the command line -- because it calls that module
+rather than reimplementing any of it.
+
+Why a separate process, rather than folding this into server.py:
+
+    The scheme's central claim is that the Scenario Server SS_j never learns
+    ID_i, PW_i, BIO_i, r_i or sk_i. If the browser posted credentials to the
+    Flask server and let it do the client-side maths, that claim would be
+    false in the demo even though it is true in the protocol. So the device
+    agent runs as its own process, with its own data directory, and talks to
+    SS_j over exactly the same HTTP API the CLI client uses.
+
+Run one instance per user:
+
+    python src/device_app.py --profile alice --port 5101 --server 127.0.0.1:5000
+
+Each instance keeps its own client DB under <data-dir>/device_<profile>/, so
+two users on one laptop never share stored values.
+"""
+
+import argparse
+import contextlib
+import io
+import os
+import socket
+import sys
+import threading
+import time
+
+# Each device agent owns a private data directory. This must be set before
+# config (and therefore DATA_DIR) is imported by anything else.
+_pre = argparse.ArgumentParser(add_help=False)
+_pre.add_argument('--profile', default='user_01')
+_pre.add_argument('--data-dir', default=None)
+_known, _ = _pre.parse_known_args()
+if 'config' in sys.modules:
+    raise RuntimeError("device_app must be imported before config")
+_base = _known.data_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
+os.environ['METAVERSE_AUTH_DATA_DIR'] = os.path.abspath(
+    os.path.join(_base, f"device_{_known.profile}"))
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from flask import Flask, jsonify, request, render_template, Response  # noqa: E402
+
+import mobile_client_sim as client  # noqa: E402
+from avatar_sim import AvatarConfig, capture_appearance, forge_appearance  # noqa: E402
+from avatar_render import describe, render_avatar_svg  # noqa: E402
+from config import DATA_DIR, INTERACT_TIMEOUT  # noqa: E402
+
+app = Flask(__name__)
+
+PROFILE = _known.profile
+SERVER = "127.0.0.1:5000"
+
+# ---------------------------------------------------------
+# Live device state (in memory only -- never written to disk)
+# ---------------------------------------------------------
+_lock = threading.Lock()
+_state = {
+    "session": None,      # result of run_login(): avt_i, HID_i, SK, sk_i, avatar
+    "creds": None,        # {ID_i, PW_i, bio_seed} held only while unlocked
+    "interact": None,     # {"status": ..., "role": ..., "peer": ..., "SK_ij": ...}
+    "last_trace": [],
+    "busy": False,
+    "last_login_msg": None,   # what this device last put on the wire, for the replay demo
+}
+
+
+def _classify(line):
+    """Turns one printed client line into a structured trace event for the UI."""
+    raw = line.rstrip()
+    text = raw.strip()
+    if not text:
+        return None
+    if text.startswith('--- [') and text.endswith(']---') or (text.startswith('--- [') and text.endswith('---')):
+        return {"level": "phase", "text": text.strip('- ').strip()}
+    if text.startswith('[ERROR]'):
+        return {"level": "error", "text": text[7:].strip()}
+    if text.startswith('[SUCCESS]'):
+        return {"level": "success", "text": text[9:].strip()}
+    if text.startswith('[*]'):
+        return {"level": "step", "text": text[3:].strip()}
+    if text.startswith('[+]'):
+        return {"level": "op", "text": text[3:].strip()}
+    if text.startswith('[!]'):
+        return {"level": "warn", "text": text[3:].strip()}
+    if text.startswith('-'):
+        return {"level": "result", "text": text.lstrip('- ').strip()}
+    return {"level": "detail", "text": text}
+
+
+class _Tee(io.StringIO):
+    """Collects the client's printed protocol trace while still echoing it."""
+
+    def __init__(self, sink):
+        super().__init__()
+        self.sink = sink
+        self._buf = ""
+
+    def write(self, s):
+        self._buf += s
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            event = _classify(line)
+            if event:
+                event["t"] = round(time.time(), 3)
+                self.sink.append(event)
+            sys.__stdout__.write(line + "\n")
+        return len(s)
+
+    def flush(self):
+        sys.__stdout__.flush()
+
+
+@contextlib.contextmanager
+def traced():
+    """Runs a client call, capturing its output as a trace list."""
+    events = []
+    tee = _Tee(events)
+    with contextlib.redirect_stdout(tee):
+        yield events
+
+
+def _args(command, *extra):
+    return client.parse_args([command, SERVER, '--user', PROFILE, *extra])
+
+
+def _creds_args():
+    c = _state["creds"]
+    return ['--id', c["ID_i"], '--pw', c["PW_i"]]
+
+
+def _profile():
+    """The stored SD_i values for this profile, or None before registration."""
+    return client.load_client_db().get(PROFILE)
+
+
+def _public_state():
+    user = _profile()
+    with _lock:
+        session, interact, busy = _state["session"], _state["interact"], _state["busy"]
+    return {
+        "profile": PROFILE,
+        "server": SERVER,
+        "registered": user is not None,
+        "avt_i": user["avt_i"] if user else None,
+        "HID_i": user["HID_i"] if user else None,
+        # Exactly what the paper says SD_i stores, shown so the demo can
+        # compare it against what SS_j stores.
+        "stored": {k: user[k] for k in ("HID_i", "sigma_i", "avt_i", "HRID_i", "HD1", "UG_i")} if user else None,
+        "avatar": describe(user["avatar"]) if user else None,
+        "logged_in": session is not None,
+        "SK": session["SK"].hex() if session else None,
+        "interact": interact,
+        "busy": busy,
+    }
+
+
+# ---------------------------------------------------------
+# Pages and assets
+# ---------------------------------------------------------
+@app.route('/')
+def index():
+    return render_template('device.html', profile=PROFILE, server=SERVER)
+
+
+@app.route('/api/avatar.svg')
+def avatar_svg():
+    """Renders this device's own avatar, a scene avatar, or a seed preview."""
+    seed = request.args.get('seed', type=int)
+    avt = request.args.get('avt')
+    badge = request.args.get('badge')
+    color = request.args.get('color', '#2a78d6')
+    uid = request.args.get('uid', 'x')
+
+    if seed is not None:
+        cfg = AvatarConfig.from_seed(seed)
+        label = request.args.get('label', f"seed {seed}")
+    elif avt:
+        try:
+            import requests as rq
+            resp = rq.get(f"{client.base_url(SERVER)}/api/scene/{avt}", timeout=4)
+            if resp.status_code != 200:
+                return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+            cfg = AvatarConfig.from_dict(resp.json())
+        except Exception:
+            return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+        label = avt
+    else:
+        user = _profile()
+        if not user:
+            return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+        cfg = AvatarConfig.from_dict(user["avatar"])
+        label = user["avt_i"]
+
+    requested = request.args.get('label')
+    svg = render_avatar_svg(cfg, label=label if requested is None else (requested or None),
+                            uid=uid, badge=badge, badge_color=color)
+    return Response(svg, mimetype='image/svg+xml',
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.route('/api/state')
+def state():
+    return jsonify(_public_state())
+
+
+@app.route('/api/trace')
+def trace():
+    with _lock:
+        return jsonify(_state["last_trace"])
+
+
+# ---------------------------------------------------------
+# Protocol phases
+# ---------------------------------------------------------
+@app.route('/api/register', methods=['POST'])
+def register():
+    body = request.get_json(force=True, silent=True) or {}
+    if _profile():
+        return jsonify({"ok": False, "error": "This device already holds a registered profile."}), 400
+
+    extra = ['--id', str(body.get('id', '')), '--pw', str(body.get('pw', '')),
+             '--avatar', str(body.get('avatar', '')), '--bio-seed', str(int(body.get('bio_seed', 42)))]
+    if body.get('avatar_seed') not in (None, ""):
+        extra += ['--avatar-seed', str(int(body['avatar_seed']))]
+
+    with traced() as events:
+        try:
+            ok = client.run_register(_args('register', *extra))
+        except Exception as e:                                  # noqa: BLE001
+            events.append({"level": "error", "text": str(e), "t": time.time()})
+            ok = False
+    with _lock:
+        _state["last_trace"] = events
+    return jsonify({"ok": bool(ok), "trace": events, "state": _public_state()})
+
+
+@app.route('/api/login', methods=['POST'])
+def login():
+    body = request.get_json(force=True, silent=True) or {}
+    if not _profile():
+        return jsonify({"ok": False, "error": "Nothing registered on this device yet."}), 400
+
+    bio = body.get('bio_seed')
+    extra = ['--id', str(body.get('id', '')), '--pw', str(body.get('pw', ''))]
+    if bio not in (None, ""):
+        extra += ['--bio-seed', str(int(bio))]
+
+    sent = {}
+    real_post = client.requests.post
+
+    def capture(url, **kw):
+        if url.endswith('/api/login') and isinstance(kw.get('json'), dict):
+            sent.update(kw['json'])
+        return real_post(url, **kw)
+
+    client.requests.post = capture
+    with traced() as events:
+        try:
+            session = client.run_login(_args('login', *extra))
+        except Exception as e:                                  # noqa: BLE001
+            events.append({"level": "error", "text": str(e), "t": time.time()})
+            session = False
+        finally:
+            client.requests.post = real_post
+
+    with _lock:
+        _state["last_trace"] = events
+        if sent.get("MS1"):
+            _state["last_login_msg"] = dict(sent)
+        if session:
+            _state["session"] = session
+            # Held in memory for the duration of the unlocked session, so the
+            # avatar phase can re-derive r_i without asking again -- the same
+            # thing a real device does while the user stays signed in.
+            _state["creds"] = {"ID_i": str(body.get('id', '')), "PW_i": str(body.get('pw', '')),
+                               "bio_seed": bio}
+        else:
+            _state["session"] = None
+            _state["creds"] = None
+    return jsonify({"ok": bool(session), "trace": events, "state": _public_state()})
+
+
+@app.route('/api/attack/replay', methods=['POST'])
+def attack_replay():
+    """
+    Dolev-Yao replay: an attacker who recorded this device's last login message
+    resends it verbatim. The device keeps the message only so the demo has
+    something authentic to replay -- it is exactly the bytes that went out.
+    """
+    import requests as rq
+    with _lock:
+        msg = _state["last_login_msg"]
+    if not msg:
+        return jsonify({"ok": False, "error": "No login has been sent from this device yet."}), 400
+    try:
+        resp = rq.post(f"{client.base_url(SERVER)}/api/login", json=msg, timeout=10)
+    except Exception as e:                                      # noqa: BLE001
+        return jsonify({"ok": False, "error": str(e)}), 502
+    rejected = resp.status_code >= 400
+    detail = resp.text[:300]
+    try:
+        detail = resp.json().get("error", detail)
+    except Exception:                                           # noqa: BLE001
+        pass
+    age = round(time.time() - float(msg["T1"]), 1)
+    return jsonify({
+        "ok": True, "rejected": rejected, "http_status": resp.status_code,
+        "server_said": detail, "age_seconds": age,
+        "verdict": "blocked" if rejected else "GOT THROUGH",
+        "replayed": {"MS2": msg["MS2"][:24] + "…", "T1": msg["T1"]},
+    })
+
+
+@app.route('/api/logout', methods=['POST'])
+def logout():
+    with _lock:
+        _state["session"] = None
+        _state["creds"] = None
+        _state["interact"] = None
+    return jsonify({"ok": True, "state": _public_state()})
+
+
+def _run_interaction(mode, peer):
+    """Runs Phase IV-D in the background; the UI polls /api/state."""
+    extra = _creds_args()
+    if _state["creds"].get("bio_seed") not in (None, ""):
+        extra += ['--bio-seed', str(int(_state["creds"]["bio_seed"]))]
+    extra += (['--peer', peer] if mode == 'peer' else ['--listen'])
+
+    with traced() as events:
+        try:
+            result = client.run_interact(_args('interact', *extra))
+        except Exception as e:                                  # noqa: BLE001
+            events.append({"level": "error", "text": str(e), "t": time.time()})
+            result = False
+
+    with _lock:
+        _state["last_trace"] = events
+        _state["busy"] = False
+        if result:
+            _state["interact"] = {
+                "status": "success", "role": mode, "peer": peer,
+                "SK_ij": result["SK_ij"].hex(), "comp_ms": round(result["comp_ms"], 2),
+            }
+        else:
+            last = next((e["text"] for e in reversed(events) if e["level"] == "error"), "Authentication failed")
+            _state["interact"] = {"status": "failed", "role": mode, "peer": peer, "error": last}
+
+
+@app.route('/api/interact', methods=['POST'])
+def interact():
+    body = request.get_json(force=True, silent=True) or {}
+    mode = body.get('mode')
+    peer = body.get('peer') or None
+    if mode not in ('peer', 'listen'):
+        return jsonify({"ok": False, "error": "mode must be 'peer' or 'listen'"}), 400
+    if mode == 'peer' and not peer:
+        return jsonify({"ok": False, "error": "an initiator needs a peer avatar"}), 400
+    with _lock:
+        if _state["busy"]:
+            return jsonify({"ok": False, "error": "An interaction is already running."}), 409
+        if not _state["creds"]:
+            return jsonify({"ok": False, "error": "Log in first."}), 400
+        _state["busy"] = True
+        _state["interact"] = {"status": "running", "role": mode, "peer": peer}
+
+    threading.Thread(target=_run_interaction, args=(mode, peer), daemon=True).start()
+    return jsonify({"ok": True, "state": _public_state(), "timeout": INTERACT_TIMEOUT})
+
+
+# ---------------------------------------------------------
+# Scene view
+# ---------------------------------------------------------
+@app.route('/api/scene')
+def scene():
+    """Who else is visible in the scenario server's scene right now."""
+    try:
+        import requests as rq
+        resp = rq.get(f"{client.base_url(SERVER)}/api/scene", timeout=4)
+        if resp.status_code == 200:
+            return jsonify(resp.json())
+    except Exception:                                           # noqa: BLE001
+        pass
+    return jsonify({"avatars": []})
+
+
+@app.route('/api/health')
+def health():
+    ok, detail = True, "connected"
+    try:
+        import requests as rq
+        rq.get(f"{client.base_url(SERVER)}/api/ping", timeout=3).raise_for_status()
+    except Exception as e:                                      # noqa: BLE001
+        ok, detail = False, f"scenario server unreachable ({e.__class__.__name__})"
+    return jsonify({"ok": ok, "detail": detail, "data_dir": DATA_DIR})
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:                                           # noqa: BLE001
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def main():
+    global SERVER
+    parser = argparse.ArgumentParser(description="Device agent (SD_i) for one user")
+    parser.add_argument('--profile', default='user_01', help="local profile name on this device")
+    parser.add_argument('--port', type=int, default=5101)
+    parser.add_argument('--server', default='127.0.0.1:5000', help="Scenario Server as IP or IP:PORT")
+    parser.add_argument('--data-dir', default=None)
+    parser.add_argument('--debug', action='store_true')
+    args = parser.parse_args()
+    SERVER = args.server
+
+    ip = lan_ip()
+    print("=" * 66)
+    print(f"  Device agent SD_i  --  profile '{PROFILE}'")
+    print("=" * 66)
+    print(f"  Open on this laptop : http://127.0.0.1:{args.port}")
+    print(f"  Open on a phone     : http://{ip}:{args.port}   (same Wi-Fi)")
+    print(f"  Scenario server     : {SERVER}")
+    print(f"  Device storage      : {DATA_DIR}")
+    print("=" * 66)
+    app.run(host='0.0.0.0', port=args.port, debug=args.debug, threaded=True)
+
+
+if __name__ == '__main__':
+    main()

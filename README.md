@@ -149,6 +149,60 @@ it needs the same credentials as `login`.
 - **A login occasionally fails with a fuzzy extractor error:** the simulated face
   re-scan was too noisy (~0.7% of attempts), just like a real re-scan. Run it again.
 
+## Running the demo
+
+The demo needs no VR hardware. The laptop is the scenario server SS_j and each
+user's phone (or a second browser window) is their smart device SD_i.
+
+```bash
+venv\\Scripts\\python run_demo.py --fresh
+```
+
+That starts three processes and prints their URLs:
+
+| Open | What it is |
+|---|---|
+| `http://127.0.0.1:5000` | Scenario server console &mdash; project this one |
+| `http://127.0.0.1:5101` | Alice's device |
+| `http://127.0.0.1:5102` | Bob's device |
+
+On a phone sharing the same Wi-Fi, replace `127.0.0.1` with the LAN IP the
+launcher prints. Allow Python through the firewall when Windows asks.
+
+**Why the device is a separate process.** The scheme's central claim is that
+SS_j never learns `ID_i`, `PW_i`, `BIO_i`, `r_i` or `sk_i`. If the browser
+posted credentials to the Flask server and let it do the client-side maths,
+that claim would be false in the demo even though it holds in the protocol. So
+each device agent runs on its own, with its own data directory, and calls the
+same `mobile_client_sim` functions the CLI uses &mdash; no cryptography is
+reimplemented for the web, and the console's "what this server stores" panel
+can be checked against the paper.
+
+### A demo that follows the paper
+
+1. **Register** both users (Phase IV-B). Shuffle the avatar design; the server
+   captures `Img_i` and anchors `FI_i = h(Img_i ‖ x3)`.
+2. On the console, show **what the server stores** &mdash; `{avt_i, RID_i, D1,
+   FI_i, x3}` &mdash; and the **ledger**, which holds only `(HID_i, PK_i)`.
+3. **Log in** (Phase IV-C). Try a wrong password or someone else's face seed:
+   the device refuses before anything reaches the network.
+4. Log in twice and compare the two `MS1` values on the console &mdash; nothing
+   links them to the same user.
+5. **Avatar authentication** (Phase IV-D). One device waits, the other starts.
+   Both print the same `SK_ij`.
+6. **Attacks**, from the console. Clone registration, tampered login, stale
+   timestamp, forged notification and a replayed login are all refused. Then
+   deepfake an avatar and run the authentication again: the appearance bytes
+   differ, so `FI'_i` no longer matches and the peer is rejected.
+
+### Checking the demo still works
+
+```bash
+venv\\Scripts\\python tools\\demo_check.py
+```
+
+Runs all of the above headlessly and exits non-zero on the first failure.
+
 ## Tests
 
 ```bash

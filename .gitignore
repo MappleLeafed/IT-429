@@ -8,3 +8,7 @@ data/*
 
 # Benchmark output (machine-specific; regenerate with bench/*.py)
 bench/results/
+
+# demo scratch
+_preview_*.png
+_demo_transfer.tgz

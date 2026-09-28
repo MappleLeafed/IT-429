@@ -1,16 +1,18 @@
 import argparse
+import collections
 import hmac
 import time
 import json
 import os
 import socket
 import threading
-from flask import Flask, jsonify, request, render_template
+from flask import Flask, jsonify, request, render_template, Response
 
 from config import SID_J, DEFAULT_PORT, NONCE_LEN, TS_WINDOW, SESSION_TTL, DATA_DIR
 from crypto_utils import ECCurveSim, h, mask, sym_ENC, asym_ENC, generate_random_nonce
 from blockchain_sim import BlockchainSim
-from avatar_sim import AvatarConfig, capture_appearance
+from avatar_sim import AvatarConfig, capture_appearance, forge_appearance
+from avatar_render import render_avatar_svg
 
 app = Flask(__name__)
 
@@ -397,6 +399,223 @@ def interact_notify():
     D4 = sym_ENC(SK_i, FI_j + x3_i)
     deliver(avt_j, "D3", "SS", {"D3": D3.hex(), "peer": avt_i})
     return jsonify({"D4": D4.hex()})
+
+# ---------------------------------------------------------
+# Observability for the demo console
+# ---------------------------------------------------------
+# Purely additive: a bounded log of API traffic plus read-only views of the
+# scene, the ledger and this server's own database. Nothing here participates
+# in the protocol, and no handler above is aware of it.
+WIRE_LOG = collections.deque(maxlen=300)
+
+_QUIET_PATHS = ('/api/observer', '/api/events', '/api/scene', '/api/ping', '/api/params')
+
+_STEP_LABEL = {
+    '/api/register': ('IV-B', 'Registration: FI_i anchored, (HID_i, PK_i) to chain'),
+    '/api/login': ('IV-C', 'Login: MS1, MS2 in / MS3, MS4 out'),
+    '/api/interact/notify': ('IV-D', 'Commitments distributed: D3 to Uj, D4 to Ui'),
+    '/api/channel/send': ('IV-D', 'Avatar message relayed'),
+    '/api/channel/recv': ('IV-D', 'Avatar message delivered'),
+}
+
+
+def _wire_label(path, method):
+    if path.startswith('/api/scene/'):
+        avt = path.rsplit('/', 1)[-1]
+        if method == 'PUT':
+            return 'IV-D', f'{avt} entered the scene'
+        if method == 'DELETE':
+            return 'IV-D', f'{avt} left the scene'
+        return 'IV-D', f'{avt} appearance captured by an observer'
+    if path.startswith('/api/blockchain/'):
+        return 'IV-D', 'Ledger read: PK looked up by HID'
+    return _STEP_LABEL.get(path, ('', path))
+
+
+@app.after_request
+def _record_wire(resp):
+    path, method = request.path, request.method
+    if not path.startswith('/api/') or path in _QUIET_PATHS:
+        return resp
+    # An empty mailbox poll is not a protocol event.
+    if path.startswith('/api/channel/recv') and resp.status_code == 204:
+        return resp
+    phase, label = _wire_label(path, method)
+    WIRE_LOG.append({
+        "at": round(time.time(), 3),
+        "method": method,
+        "path": path,
+        "status": resp.status_code,
+        "ok": resp.status_code < 400,
+        "phase": phase,
+        "label": label,
+    })
+    return resp
+
+
+@app.route('/api/events', methods=['GET'])
+def events():
+    since = float(request.args.get('since', 0))
+    return jsonify([e for e in list(WIRE_LOG) if e["at"] > since])
+
+
+@app.route('/api/scene', methods=['GET'])
+def scene_list():
+    """Everyone currently visible in the scene."""
+    with state_lock:
+        return jsonify({"avatars": dict(scene)})
+
+
+@app.route('/api/observer', methods=['GET'])
+def observer():
+    """
+    Everything the demo console shows, in one read.
+
+    The point of the 'stored' view is that an examiner can see exactly what
+    SS_j keeps: {avt_i, RID_i, D1, FI_i, x3} per user and nothing else. The
+    user's ID_i, PW_i, BIO_i, r_i, sigma_i and sk_i appear nowhere, and the
+    ledger holds only (HID_i, PK_i).
+    """
+    db = load_db()
+    with open(os.path.join(DATA_DIR, 'blockchain.json')) as f:
+        chain = json.load(f)
+    sessions = load_sessions()
+    with state_lock:
+        scene_now = dict(scene)
+
+    server_fields = sorted({k for rec in db.values() for k in rec})
+    return jsonify({
+        "SID_j": SID_J,
+        "scene": scene_now,
+        "sessions": sorted(sessions.keys()),
+        "blockchain": [
+            {"HID": hid, "PK_pem_bits": len(pk.encode()) * 8, "PK": pk}
+            for hid, pk in chain.items()
+        ],
+        "server_db": [dict(rec, HID_i=hid) for hid, rec in db.items()],
+        "server_fields": server_fields,
+        "never_stored": ["ID_i", "PW_i", "BIO_i", "r_i", "sigma_i", "sk_i", "SK_ij"],
+        "events": list(WIRE_LOG)[-60:],
+        "now": time.time(),
+    })
+
+
+@app.route('/api/avatar.svg', methods=['GET'])
+def avatar_svg():
+    """Renders a scene avatar for the console."""
+    avt = request.args.get('avt', '')
+    with state_lock:
+        config = scene.get(avt)
+    if config is None:
+        return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+    svg = render_avatar_svg(AvatarConfig.from_dict(config),
+                            label=request.args.get('label', avt),
+                            uid=request.args.get('uid', 'o'),
+                            badge=request.args.get('badge'),
+                            badge_color=request.args.get('color', '#2a78d6'))
+    return Response(svg, mimetype='image/svg+xml', headers={"Cache-Control": "no-store"})
+
+
+@app.route('/api/attack/<kind>', methods=['POST'])
+def attack(kind):
+    """
+    Demo harness: performs an attack from the paper's threat model against this
+    server's own public API, and reports what the server did.
+
+    Nothing here weakens the server. Every request below goes through the same
+    handlers a real attacker would reach; the endpoint only saves the operator
+    from composing the requests by hand during a presentation.
+    """
+    body = request.get_json(force=True, silent=True) or {}
+    base = f"http://127.0.0.1:{request.environ.get('SERVER_PORT', DEFAULT_PORT)}"
+    import requests as rq
+
+    def verdict(resp, expect_reject=True):
+        rejected = resp.status_code >= 400
+        return jsonify({
+            "kind": kind,
+            "http_status": resp.status_code,
+            "server_said": (resp.json().get("error") if resp.headers.get('content-type', '').startswith('application/json') else resp.text)[:300],
+            "rejected": rejected,
+            "verdict": "blocked" if rejected == expect_reject else "GOT THROUGH",
+        })
+
+    if kind == 'clone':
+        # Sybil: register a fresh HID under an avatar name that already exists.
+        db = load_db()
+        if not db:
+            return jsonify({"error": "Register a user first"}), 400
+        victim = next(iter(db.values()))["avt_i"]
+        sk = ECCurveSim.generate_private_key()
+        payload = {
+            "HID_i": h("clone", str(time.time())).hex(),
+            "PK_i": ECCurveSim.serialize_public_key(ECCurveSim.derive_public_key(sk)),
+            "avt_i": victim,
+            "avatar": AvatarConfig.from_seed(31337).to_dict(),
+        }
+        return verdict(rq.post(f"{base}/api/register", json=payload, timeout=10))
+
+    if kind == 'tamper':
+        # A login message with fields the attacker made up.
+        payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(), "T1": str(time.time())}
+        return verdict(rq.post(f"{base}/api/login", json=payload, timeout=10))
+
+    if kind == 'stale':
+        # A genuine-looking login replayed long after its window closed.
+        payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(),
+                   "T1": str(time.time() - (TS_WINDOW + 120))}
+        return verdict(rq.post(f"{base}/api/login", json=payload, timeout=10))
+
+    if kind == 'notify':
+        # Trigger D3/D4 issuance for a pair the attacker chose, with no session tag.
+        db = load_db()
+        avts = [rec["avt_i"] for rec in db.values()]
+        if len(avts) < 2:
+            return jsonify({"error": "Register two users first"}), 400
+        payload = {"avt_i": avts[0], "avt_j": avts[1], "T": str(time.time()),
+                   "tag": os.urandom(32).hex()}
+        return verdict(rq.post(f"{base}/api/interact/notify", json=payload, timeout=10))
+
+    if kind == 'deepfake':
+        # Replace a victim's avatar in the scene with a GAN-style reconstruction.
+        avt = body.get('avt')
+        rel = float(body.get('rel_error', 0.01))
+        with state_lock:
+            config = scene.get(avt)
+        if config is None:
+            return jsonify({"error": f"{avt} is not in the scene"}), 400
+        genuine = AvatarConfig.from_dict(config)
+        forged = forge_appearance(genuine, rel_error=rel, seed=int(time.time()) % 9999)
+        img_g, img_f = capture_appearance(genuine), capture_appearance(forged)
+        with state_lock:
+            scene[avt] = forged.to_dict()
+        return jsonify({
+            "kind": kind, "avt": avt, "rel_error": rel,
+            "bytes_total": len(img_g),
+            "bytes_differing": sum(a != b for a, b in zip(img_g, img_f)),
+            "Img_genuine": img_g.hex(), "Img_forged": img_f.hex(),
+            "FI_genuine_prefix": h(img_g, b'').hex()[:16],
+            "verdict": "swapped in scene -- the next authentication against it must fail",
+        })
+
+    if kind == 'replay':
+        # Proxied to the victim's device agent, which holds the exact bytes it
+        # last put on the wire. Proxied only so the console (served from this
+        # origin) can reach it without a cross-origin request.
+        device = body.get('device')
+        if not device:
+            return jsonify({"error": "which device should be replayed?"}), 400
+        try:
+            resp = rq.post(f"http://{device}/api/attack/replay", json={}, timeout=10)
+            return jsonify(dict(resp.json(), kind='replay'))
+        except Exception as e:                                  # noqa: BLE001
+            return jsonify({"error": f"device {device} unreachable: {e}"}), 502
+
+    if kind == 'restore':
+        return jsonify({"error": "Ask the victim's device to re-enter the scene"}), 400
+
+    return jsonify({"error": f"unknown attack '{kind}'"}), 404
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Scenario Server SS_j")

@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Device {{ profile }}</title>
+<style>
+  :root{
+    --surface:#fcfcfb; --card:#ffffff; --ink:#0b0b0b; --ink2:#52514e;
+    --grid:#e4e3df; --muted:#b4b3ad;
+    --brand:#2a78d6; --accent:#eb6834; --ok:#2f8f5b; --bad:#c4453f;
+    --radius:14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --surface:#141414; --card:#1c1c1c; --ink:#f4f4f2; --ink2:#a3a29e;
+      --grid:#2e2e2c; --muted:#6b6a66;
+      --brand:#68a6ee; --accent:#f08a5d; --ok:#5cbd87; --bad:#e2736c;
+    }
+  }
+  :root[data-theme="dark"]{
+    --surface:#141414; --card:#1c1c1c; --ink:#f4f4f2; --ink2:#a3a29e;
+    --grid:#2e2e2c; --muted:#6b6a66;
+    --brand:#68a6ee; --accent:#f08a5d; --ok:#5cbd87; --bad:#e2736c;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--surface); color:var(--ink);
+    font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+    padding:0 16px 40px; max-width:560px; margin-inline:auto;
+    -webkit-text-size-adjust:100%;
+  }
+  header{position:sticky;top:0;background:var(--surface);padding:16px 0 10px;z-index:5;
+    border-bottom:1px solid var(--grid);margin-bottom:16px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  h1{font-size:17px;margin:0;letter-spacing:-.01em}
+  .sub{color:var(--ink2);font-size:12px;margin-top:2px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none;
+    display:inline-block;margin-right:6px;vertical-align:1px}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--bad)}
+  .card{background:var(--card);border:1px solid var(--grid);border-radius:var(--radius);
+    padding:16px;margin-bottom:14px}
+  .card h2{font-size:13px;margin:0 0 12px;color:var(--ink2);font-weight:600;
+    text-transform:uppercase;letter-spacing:.06em}
+  label{display:block;font-size:12px;color:var(--ink2);margin:10px 0 4px}
+  input{width:100%;padding:11px 12px;border:1px solid var(--grid);border-radius:10px;
+    background:var(--surface);color:var(--ink);font-size:16px;font-family:inherit}
+  input:focus{outline:2px solid var(--brand);outline-offset:-1px;border-color:transparent}
+  .row{display:flex;gap:10px}.row>*{flex:1}
+  button{width:100%;padding:12px 14px;border:0;border-radius:10px;background:var(--brand);
+    color:#fff;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;margin-top:14px}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.ghost{background:transparent;color:var(--ink2);border:1px solid var(--grid)}
+  button.warn{background:var(--accent)}
+  .hint{font-size:12px;color:var(--ink2);margin-top:6px}
+  .avatar-wrap{display:flex;gap:14px;align-items:flex-start}
+  .avatar{width:120px;flex:none;background:var(--surface);border:1px solid var(--grid);
+    border-radius:12px;padding:6px}
+  .avatar img{display:block;width:100%}
+  .kv{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+    display:grid;grid-template-columns:auto 1fr;gap:3px 10px;align-items:baseline;min-width:0}
+  .kv dt{color:var(--ink2)} .kv dd{margin:0;overflow-wrap:anywhere}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+  .pill.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+  .pill.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+  .pill.wait{background:color-mix(in srgb,var(--brand) 16%,transparent);color:var(--brand)}
+  #log{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+    max-height:300px;overflow:auto;border:1px solid var(--grid);border-radius:10px;
+    padding:10px;background:var(--surface)}
+  .ln{padding:1.5px 0;overflow-wrap:anywhere}
+  .ln.phase{color:var(--brand);font-weight:700;margin-top:8px;text-transform:uppercase;font-size:10.5px;letter-spacing:.06em}
+  .ln.step{color:var(--ink)} .ln.op{color:var(--ink2)}
+  .ln.detail{color:var(--muted);padding-left:12px}
+  .ln.result{color:var(--ink2);padding-left:12px}
+  .ln.success{color:var(--ok);font-weight:700}
+  .ln.error{color:var(--bad);font-weight:700}
+  .ln.warn{color:var(--accent)}
+  .scene{display:flex;gap:10px;flex-wrap:wrap}
+  .scene .who{width:112px;text-align:center;border:1px solid var(--grid);border-radius:12px;
+    padding:6px;background:var(--surface)}
+  .scene .who img{width:100%;display:block}
+  .scene .who button{margin-top:6px;padding:7px 4px;font-size:11.5px;white-space:nowrap}
+  .empty{color:var(--ink2);font-size:13px;font-style:italic}
+  .banner{border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+  .banner.ok{background:color-mix(in srgb,var(--ok) 13%,transparent);color:var(--ok)}
+  .banner.bad{background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad)}
+  .split{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div>
+      <h1>Device &middot; {{ profile }}</h1>
+      <div class="sub"><span class="dot" id="netdot"></span><span id="netmsg">checking…</span></div>
+    </div>
+    <div id="hdrbadge"></div>
+  </div>
+</header>
+
+<div id="banner"></div>
+
+<!-- ============ REGISTER ============ -->
+<section class="card" id="c-register" hidden>
+  <h2>Registration &middot; Phase IV-B</h2>
+  <div class="avatar-wrap">
+    <div class="avatar"><img id="reg-preview" alt="avatar preview"></div>
+    <div style="min-width:0">
+      <label for="r-avatar">Avatar identity <code>avt_i</code></label>
+      <input id="r-avatar" autocomplete="off" placeholder="AvtA">
+      <label for="r-seed">Avatar design seed</label>
+      <div class="row">
+        <input id="r-seed" type="number" inputmode="numeric" placeholder="auto">
+        <button class="ghost" style="margin-top:0;flex:0 0 auto;padding:11px 14px" id="r-shuffle">Shuffle</button>
+      </div>
+    </div>
+  </div>
+  <label for="r-id">Identity <code>ID_i</code></label>
+  <input id="r-id" autocomplete="off" placeholder="alice">
+  <label for="r-pw">Password <code>PW_i</code></label>
+  <input id="r-pw" type="password" autocomplete="new-password" placeholder="••••••">
+  <label for="r-bio">Simulated face <code>BIO_i</code> (seed)</label>
+  <input id="r-bio" type="number" inputmode="numeric" value="42">
+  <div class="hint">The face seed stands in for a camera capture. Two devices must use
+    different seeds, or they are the same person.</div>
+  <button id="r-go">Register with the scenario server</button>
+</section>
+
+<!-- ============ LOGIN ============ -->
+<section class="card" id="c-login" hidden>
+  <h2>Login &amp; mutual authentication &middot; Phase IV-C</h2>
+  <div class="avatar-wrap">
+    <div class="avatar"><img id="login-avatar" alt="your avatar"></div>
+    <dl class="kv" id="login-stored"></dl>
+  </div>
+  <label for="l-id">Identity <code>ID_i</code></label>
+  <input id="l-id" autocomplete="off">
+  <label for="l-pw">Password <code>PW_i</code></label>
+  <input id="l-pw" type="password" autocomplete="current-password">
+  <label for="l-bio">Face seed <span style="color:var(--muted)">(blank = your enrolled face)</span></label>
+  <input id="l-bio" type="number" inputmode="numeric" placeholder="enrolled face">
+  <div class="hint">Enter a different seed to present someone else's face, or a wrong
+    password, to watch the device refuse before anything reaches the network.</div>
+  <button id="l-go">Log in</button>
+</section>
+
+<!-- ============ SESSION ============ -->
+<section class="card" id="c-session" hidden>
+  <h2>Session established</h2>
+  <div class="avatar-wrap">
+    <div class="avatar"><img id="sess-avatar" alt="your avatar"></div>
+    <dl class="kv" id="sess-kv"></dl>
+  </div>
+  <button class="ghost" id="s-logout">Log out</button>
+</section>
+
+<!-- ============ SCENE ============ -->
+<section class="card" id="c-scene" hidden>
+  <h2>Scene &middot; Phase IV-D</h2>
+  <div class="split" style="margin-bottom:12px">
+    <span id="interact-state"></span>
+    <button class="ghost" id="s-listen" style="margin:0;width:auto;padding:8px 14px;font-size:13px">Wait for a request</button>
+  </div>
+  <div class="scene" id="scene-list"></div>
+  <div class="hint" id="scene-hint">Both avatars must be in the scene. One waits, the other starts.</div>
+</section>
+
+<!-- ============ LOG ============ -->
+<section class="card">
+  <h2>Protocol trace</h2>
+  <div id="log"><div class="empty">Nothing yet.</div></div>
+</section>
+
+<script>
+const $ = s => document.querySelector(s);
+let STATE = null, polling = false;
+
+function esc(s){ return String(s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+function shortHex(h, n){ return h && h.length > n*2 ? h.slice(0,n) + '…' + h.slice(-4) : (h || '—'); }
+
+function banner(kind, msg){
+  $('#banner').innerHTML = msg ? `<div class="banner ${kind}">${esc(msg)}</div>` : '';
+  if (msg) setTimeout(() => { $('#banner').innerHTML = ''; }, 7000);
+}
+
+function renderLog(events){
+  const box = $('#log');
+  if (!events || !events.length){ box.innerHTML = '<div class="empty">Nothing yet.</div>'; return; }
+  box.innerHTML = events.map(e => `<div class="ln ${e.level}">${esc(e.text)}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refreshLog(){
+  try { renderLog(await (await fetch('/api/trace')).json()); } catch(e){}
+}
+
+function storedList(stored){
+  if (!stored) return '';
+  const order = ['HID_i','sigma_i','avt_i','HRID_i','HD1','UG_i'];
+  return order.map(k => `<dt>${k}</dt><dd>${esc(k === 'avt_i' ? stored[k] : shortHex(stored[k], 10))}</dd>`).join('');
+}
+
+function renderScene(avatars, me, busy){
+  const others = Object.keys(avatars || {}).filter(a => a !== me).sort();
+  const list = $('#scene-list');
+  if (!others.length){
+    list.innerHTML = '<div class="empty">Nobody else is here yet.</div>';
+    return;
+  }
+  list.innerHTML = others.map(a => `
+    <div class="who">
+      <img src="/api/avatar.svg?avt=${encodeURIComponent(a)}&uid=${encodeURIComponent(a)}&label=" alt="${esc(a)}">
+      <div style="font:11px ui-monospace,monospace;color:var(--ink2);overflow-wrap:anywhere">${esc(a)}</div>
+      <button data-peer="${esc(a)}" ${busy ? 'disabled' : ''}>Authenticate</button>
+    </div>`).join('');
+  list.querySelectorAll('button[data-peer]').forEach(b => {
+    b.onclick = () => startInteract('peer', b.dataset.peer);
+  });
+}
+
+function interactBadge(it){
+  if (!it) return '';
+  if (it.status === 'running')
+    return `<span class="pill wait">${it.role === 'listen' ? 'waiting for a peer…' : 'authenticating ' + esc(it.peer) + '…'}</span>`;
+  if (it.status === 'success')
+    return `<span class="pill ok">SK_ij ${esc(it.SK_ij.slice(0,16))}… · ${it.comp_ms} ms</span>`;
+  return `<span class="pill bad">${esc(it.error || 'failed')}</span>`;
+}
+
+function paint(s){
+  STATE = s;
+  $('#c-register').hidden = s.registered;
+  $('#c-login').hidden    = !s.registered || s.logged_in;
+  $('#c-session').hidden  = !s.logged_in;
+  $('#c-scene').hidden    = !s.logged_in;
+
+  $('#hdrbadge').innerHTML = s.logged_in
+    ? '<span class="pill ok">signed in</span>'
+    : (s.registered ? '<span class="pill wait">registered</span>' : '');
+
+  if (s.registered){
+    $('#login-avatar').src = '/api/avatar.svg?uid=me';
+    $('#sess-avatar').src  = '/api/avatar.svg?uid=me2';
+    $('#login-stored').innerHTML = storedList(s.stored);
+    if (!$('#l-id').value) $('#l-id').value = '';
+  }
+  if (s.logged_in){
+    $('#sess-kv').innerHTML = `
+      <dt>avt_i</dt><dd>${esc(s.avt_i)}</dd>
+      <dt>HID_i</dt><dd>${esc(shortHex(s.HID_i, 12))}</dd>
+      <dt>SK</dt><dd>${esc(shortHex(s.SK, 12))}</dd>`;
+    $('#interact-state').innerHTML = interactBadge(s.interact);
+    $('#s-listen').disabled = s.busy;
+  }
+}
+
+async function getState(){
+  const s = await (await fetch('/api/state')).json();
+  paint(s);
+  if (s.logged_in){
+    try {
+      const sc = await (await fetch('/api/scene')).json();
+      renderScene(sc.avatars, s.avt_i, s.busy);
+    } catch(e){}
+  }
+  return s;
+}
+
+async function post(url, body){
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+                             body: JSON.stringify(body || {})});
+  return { ok: r.ok, data: await r.json().catch(() => ({})) };
+}
+
+async function startInteract(mode, peer){
+  const { ok, data } = await post('/api/interact', { mode, peer });
+  if (!ok){ banner('bad', data.error || 'Could not start.'); return; }
+  pollWhileBusy();
+}
+
+function pollWhileBusy(){
+  if (polling) return;
+  polling = true;
+  const tick = async () => {
+    const s = await getState();
+    await refreshLog();
+    if (s.busy) return setTimeout(tick, 700);
+    polling = false;
+    if (s.interact && s.interact.status === 'success') banner('ok', 'Avatar authentication succeeded.');
+    else if (s.interact && s.interact.status === 'failed') banner('bad', s.interact.error);
+  };
+  setTimeout(tick, 400);
+}
+
+/* ---- registration preview ---- */
+function seedFor(){
+  const v = $('#r-seed').value;
+  return v === '' ? null : parseInt(v, 10);
+}
+function updatePreview(){
+  const s = seedFor();
+  $('#reg-preview').src = '/api/avatar.svg?uid=p&seed=' + (s === null ? Math.floor(Math.random()*100000) : s);
+}
+$('#r-shuffle').onclick = () => { $('#r-seed').value = Math.floor(Math.random()*100000); updatePreview(); };
+$('#r-seed').oninput = updatePreview;
+
+$('#r-go').onclick = async () => {
+  const btn = $('#r-go'); btn.disabled = true; btn.textContent = 'Registering…';
+  const { ok, data } = await post('/api/register', {
+    id: $('#r-id').value.trim(), pw: $('#r-pw').value,
+    avatar: $('#r-avatar').value.trim(), avatar_seed: $('#r-seed').value,
+    bio_seed: $('#r-bio').value || 42,
+  });
+  btn.disabled = false; btn.textContent = 'Register with the scenario server';
+  renderLog(data.trace);
+  if (data.ok){ banner('ok', 'Registered. Your avatar is anchored to a first-image commitment.');
+                $('#l-id').value = $('#r-id').value.trim(); }
+  else banner('bad', data.error || 'Registration failed — see the trace.');
+  getState();
+};
+
+$('#l-go').onclick = async () => {
+  const btn = $('#l-go'); btn.disabled = true; btn.textContent = 'Authenticating…';
+  const { data } = await post('/api/login', {
+    id: $('#l-id').value.trim(), pw: $('#l-pw').value, bio_seed: $('#l-bio').value,
+  });
+  btn.disabled = false; btn.textContent = 'Log in';
+  renderLog(data.trace);
+  if (data.ok) banner('ok', 'Mutual authentication complete — session key established.');
+  else banner('bad', 'Login refused. The trace shows which check failed.');
+  getState();
+};
+
+$('#s-logout').onclick = async () => { await post('/api/logout'); renderLog([]); getState(); };
+$('#s-listen').onclick = () => startInteract('listen', null);
+
+async function health(){
+  try {
+    const h = await (await fetch('/api/health')).json();
+    $('#netdot').className = 'dot ' + (h.ok ? 'on' : 'off');
+    $('#netmsg').textContent = h.ok ? '{{ server }}' : h.detail;
+  } catch(e){
+    $('#netdot').className = 'dot off';
+    $('#netmsg').textContent = 'device agent unreachable';
+  }
+}
+
+updatePreview();
+health(); getState(); refreshLog();
+setInterval(health, 5000);
+setInterval(() => { if (!polling) getState(); }, 2500);
+</script>
+</body>
+</html>
