@@ -20,8 +20,9 @@ procs = []
 def spawn(args, log):
     f = open(log, "w")
     env = dict(os.environ, METAVERSE_AUTH_DATA_DIR=DATA)
+    kw = {"start_new_session": True} if os.name != "nt" else {}
     p = subprocess.Popen([sys.executable] + args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                         env=env, start_new_session=True)
+                         env=env, **kw)
     procs.append(p)
     return p
 
@@ -155,7 +156,18 @@ except Exception as e:
     ok = False; print(f"\nERROR: {type(e).__name__}: {e}")
 finally:
     for p in procs:
-        try: os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-        except Exception: pass
-    time.sleep(0.5)
+        if p.poll() is None:
+            try:
+                if os.name != "nt":
+                    os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+                else:
+                    p.terminate()
+            except Exception:                                   # noqa: BLE001
+                pass
+    for p in procs:
+        try:
+            p.wait(timeout=5)
+        except Exception:                                       # noqa: BLE001
+            try: p.kill()
+            except Exception: pass
 sys.exit(0 if ok else 1)

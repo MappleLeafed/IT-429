@@ -12,3 +12,6 @@ bench/results/
 # demo scratch
 _preview_*.png
 _demo_transfer.tgz
+
+# Cowork desktop app scratch
+Claude outputs/

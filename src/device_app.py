@@ -111,7 +111,13 @@ class _Tee(io.StringIO):
             if event:
                 event["t"] = round(time.time(), 3)
                 self.sink.append(event)
-            sys.__stdout__.write(line + "\n")
+            try:
+                sys.__stdout__.write(line + "\n")
+            except (UnicodeEncodeError, ValueError, OSError):
+                # A Windows console in a legacy code page cannot encode every
+                # character the client prints. The UI already has the event, so
+                # losing the echo is fine -- failing the request would not be.
+                pass
         return len(s)
 
     def flush(self):
