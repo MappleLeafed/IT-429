@@ -1,4 +1,5 @@
 """Registration (IV-B) and login & authentication (IV-C), including Section V attack cases."""
+
 import pytest
 import requests
 
@@ -17,7 +18,8 @@ def spy_posts(monkeypatch):
     def spy(url, json=None, **kw):
         sent.append((url, json))
         return real(url, json=json, **kw)
-    monkeypatch.setattr(client.requests, 'post', spy)
+
+    monkeypatch.setattr(client.requests, "post", spy)
     return sent
 
 
@@ -27,6 +29,7 @@ def post(server_addr, path, body):
 
 # ---------------- Initialization ----------------
 
+
 def test_public_params(live_server):
     params = requests.get(f"http://{live_server}/api/params").json()
     assert params["SID_j"] == server.SID_J
@@ -35,12 +38,13 @@ def test_public_params(live_server):
 
 # ---------------- Registration ----------------
 
+
 def test_registration_stores_only_paper_values(make_user):
     user = make_user()
     rec = server.find_record_by_avatar(server.load_db(), user.avt)
-    assert set(rec) == {"avt_i", "RID_i", "D1", "FI_i", "x3"}          # Img_i itself is never stored
+    assert set(rec) == {"avt_i", "RID_i", "D1", "FI_i", "x3"}  # Img_i itself is never stored
     local = client.load_client_db()[user.profile]
-    assert not {"ID_i", "PW_i", "BIO_i", "sk_i"} & set(local)            # sk_i only as enc_sk_i
+    assert not {"ID_i", "PW_i", "BIO_i", "sk_i"} & set(local)  # sk_i only as enc_sk_i
     # FI_i = h(Img_i || x3) over the avatar the server captured
     img = capture_appearance(AvatarConfig.from_dict(local["avatar"]))
     assert h(img, bytes.fromhex(rec["x3"])).hex() == rec["FI_i"]
@@ -56,15 +60,18 @@ def test_blockchain_holds_only_hid_and_pk(make_user, live_server):
 def test_duplicate_avatar_rejected(make_user, live_server):
     first = make_user()
     clone = make_user(register=False)
-    clone.avt = first.avt                 # Sybil / clone registration of the same avatar
+    clone.avt = first.avt  # Sybil / clone registration of the same avatar
     assert not clone.register()
 
 
-@pytest.mark.parametrize("body", [
-    {"HID_i": "aa"},
-    {"HID_i": "aa", "PK_i": "not a key", "avt_i": "X", "avatar": AvatarConfig.from_seed(1).to_dict()},
-    {"HID_i": "aa", "PK_i": "k", "avt_i": "X", "avatar": {"geometry": {}}},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"HID_i": "aa"},
+        {"HID_i": "aa", "PK_i": "not a key", "avt_i": "X", "avatar": AvatarConfig.from_seed(1).to_dict()},
+        {"HID_i": "aa", "PK_i": "k", "avt_i": "X", "avatar": {"geometry": {}}},
+    ],
+)
 def test_malformed_registration_writes_nothing(live_server, body):
     before = len(server.load_db())
     assert post(live_server, "/api/register", body).status_code == 400
@@ -72,6 +79,7 @@ def test_malformed_registration_writes_nothing(live_server, body):
 
 
 # ---------------- Login & authentication ----------------
+
 
 def test_login_establishes_shared_session_key(make_user):
     user = make_user()
@@ -86,7 +94,7 @@ def test_login_message_is_anonymous_and_unlinkable(make_user, spy_posts):
     first = spy_posts[-1][1]
     assert user.login()
     second = spy_posts[-1][1]
-    assert set(first) == {"MS1", "MS2", "T1"}                            # no HID_i on the wire
+    assert set(first) == {"MS1", "MS2", "T1"}  # no HID_i on the wire
     assert all(first[k] != second[k] for k in first)
 
 
@@ -120,7 +128,8 @@ def test_tampered_login_rejected(make_user, monkeypatch, field):
             b[0] ^= 1
             json = dict(json, **{field: b.hex()})
         return real(url, json=json, **kw)
-    monkeypatch.setattr(client.requests, 'post', tamper)
+
+    monkeypatch.setattr(client.requests, "post", tamper)
     assert not user.login()
 
 
@@ -128,10 +137,26 @@ def test_stale_timestamp_rejected(make_user, spy_posts, live_server, monkeypatch
     user = make_user()
     assert user.login()
     msg1 = spy_posts[-1][1]
-    monkeypatch.setattr(server, 'TS_WINDOW', -1)       # every T1 is now outside the window
+    monkeypatch.setattr(server, "TS_WINDOW", -1)  # every T1 is now outside the window
     resp = post(live_server, "/api/login", msg1)
     assert resp.status_code == 401 and "expired" in resp.json()["error"]
 
 
 def test_malformed_login_is_400(live_server):
     assert post(live_server, "/api/login", {"MS1": "zz"}).status_code == 400
+
+
+def test_simultaneous_registrations_and_logins_are_all_kept(make_user):
+    """The server stores data in JSON files; concurrent requests must not overwrite each other."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    users = [make_user(register=False) for _ in range(6)]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert all(pool.map(lambda u: u.register(), users))
+    db_avatars = {rec["avt_i"] for rec in server.load_db().values()}
+    assert all(u.avt in db_avatars for u in users)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert all(pool.map(lambda u: u.login(), users))
+    sessions = server.load_sessions()
+    assert all(u.avt in sessions for u in users)

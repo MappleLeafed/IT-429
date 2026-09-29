@@ -10,21 +10,27 @@ configuration is additionally checked end-to-end through Gen/Rep.
 
 Usage: python eval/biometric_roc.py [--faces N]
 """
+
 import argparse
 import os
 import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from biometric_sim import (generate_face_embedding, add_rescan_noise, quantize_embedding,
-                           compute_byte_distance, RESCAN_NOISE_STD)
-from crypto_utils import Gen_BIO, Rep_BIO, FE_ECC_SYMBOLS, FE_T
+from biometric_sim import (
+    RESCAN_NOISE_STD,
+    add_rescan_noise,
+    compute_byte_distance,
+    generate_face_embedding,
+    quantize_embedding,
+)
+from crypto_utils import FE_ECC_SYMBOLS, FE_T, Gen_BIO, Rep_BIO
 
 NOISE_LEVELS = [0.010, 0.015, 0.018, 0.020, 0.025, 0.030]
 ECC_OPTIONS = [16, 20, 24]
-IMPOSTOR_OFFSET = 10 ** 6
+IMPOSTOR_OFFSET = 10**6
 
 
 def end_to_end(n_faces):
@@ -39,15 +45,17 @@ def end_to_end(n_faces):
             ok = False
         false_rejects += not ok
         try:
-            false_accepts += Rep_BIO(quantize_embedding(generate_face_embedding(i + IMPOSTOR_OFFSET)), sigma_i) == r_i
+            false_accepts += (
+                Rep_BIO(quantize_embedding(generate_face_embedding(i + IMPOSTOR_OFFSET)), sigma_i) == r_i
+            )
         except ValueError:
             pass
     return false_rejects / n_faces, false_accepts / n_faces
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('--faces', type=int, default=3000)
+    parser.add_argument("--faces", type=int, default=3000)
     args = parser.parse_args()
     n = args.faces
 
@@ -58,7 +66,9 @@ if __name__ == '__main__':
         enrolled = quantize_embedding(emb)
         for s in NOISE_LEVELS:
             genuine[s].append(compute_byte_distance(enrolled, quantize_embedding(add_rescan_noise(emb, s))))
-        impostor.append(compute_byte_distance(enrolled, quantize_embedding(generate_face_embedding(i + IMPOSTOR_OFFSET))))
+        impostor.append(
+            compute_byte_distance(enrolled, quantize_embedding(generate_face_embedding(i + IMPOSTOR_OFFSET)))
+        )
     impostor = np.array(impostor)
 
     print(f"Faces: {n}")
@@ -70,8 +80,12 @@ if __name__ == '__main__':
         cells = " | ".join(f"{np.mean(d > e // 2):>30.4f}" for e in ECC_OPTIONS)
         marker = "  <- current" if s == RESCAN_NOISE_STD else ""
         print(f"{s:<10.3f}| {d.mean():>8.2f} | {cells}{marker}")
-    print(f"{'FAR':<10}| {'':>8} | " + " | ".join(f"{np.mean(impostor <= e // 2):>30.4f}" for e in ECC_OPTIONS))
+    print(
+        f"{'FAR':<10}| {'':>8} | " + " | ".join(f"{np.mean(impostor <= e // 2):>30.4f}" for e in ECC_OPTIONS)
+    )
 
     frr, far = end_to_end(min(n, 1000))
-    print(f"\nEnd-to-end Gen/Rep at current config (ecc={FE_ECC_SYMBOLS}, t={FE_T}, noise={RESCAN_NOISE_STD}):"
-          f" FRR {frr:.4f}, FAR {far:.4f}")
+    print(
+        f"\nEnd-to-end Gen/Rep at current config (ecc={FE_ECC_SYMBOLS}, t={FE_T}, noise={RESCAN_NOISE_STD}):"
+        f" FRR {frr:.4f}, FAR {far:.4f}"
+    )

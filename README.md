@@ -151,6 +151,9 @@ it needs the same credentials as `login`.
   `set PYTHONIOENCODING=utf-8`.
 - **Running the client on a phone:** use the IP the server printed instead of
   `127.0.0.1`, and allow Python through Windows Firewall when prompted.
+- **`ERR_ADDRESS_IN_USE` / `WinError 10048`:** another program is holding Windows's
+  outgoing ports. Check with `Get-NetTCPConnection -State Bound | Group-Object OwningProcess`;
+  on ASUS laptops it is usually *LightingService* (Armoury Crate). Restart that service or the laptop.
 - **Start over:** stop the server, run `venv\Scripts\python src\reset_state.py`
   (`--keep-keys` keeps the server keypair), then start the server again.
 - **A login occasionally fails with a fuzzy extractor error:** the simulated face
@@ -237,6 +240,27 @@ venv\Scripts\python tools\demo_check.py
 ```
 
 Runs all of the above headlessly and exits non-zero on the first failure.
+
+## Coding standard
+
+Written down in [`pyproject.toml`](pyproject.toml) and checked by ruff:
+
+- **PEP 8** style, code formatted Black-style (`ruff format`), line length 110
+- **Imports** sorted: standard library, third-party, then our modules
+- **Docstrings** (PEP 257, Google style): every module and class has one; functions where useful
+- **Naming**: `snake_case` functions and variables, `CapWords` classes, `UPPER_CASE` constants,
+  `_leading_underscore` for module-private helpers
+- **Deliberate exception**: protocol values keep the paper's notation (`HID_i`, `RID_i`, `D1`,
+  `MS2`, `SK_Ui_SSj`, ...) so the code reads side by side with the paper
+- **Files**: LF line endings (`.gitattributes`), pinned dependency versions (`requirements.txt`)
+- **Shared data files** are read and written only through `src/storage.py`, under one lock
+
+```bash
+venv\Scripts\python -m ruff check .
+```
+```bash
+venv\Scripts\python -m ruff format .
+```
 
 ## Tests
 

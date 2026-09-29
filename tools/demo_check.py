@@ -8,12 +8,22 @@ the protocol itself; this covers the web layer around it.
 
     python tools/demo_check.py
 """
-import json, os, shutil, signal, socket, subprocess, sys, tempfile, time
+
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
 import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = tempfile.mkdtemp(prefix="metaverse_demo_check_")   # throwaway state and logs
-S = requests.Session(); S.trust_env = False
+DATA = tempfile.mkdtemp(prefix="metaverse_demo_check_")  # throwaway state and logs
+S = requests.Session()
+S.trust_env = False
 # Own ports, so it never talks to a demo you are running on 5000/5101/5102
 SP, AP, BP = 5700, 5701, 5702
 for _port in (SP, AP, BP):
@@ -24,11 +34,10 @@ procs = []
 
 
 def spawn(args, log):
-    f = open(os.path.join(DATA, log), "w")
+    f = open(os.path.join(DATA, log), "w")  # noqa: SIM115 -- stays open for the child process
     env = dict(os.environ, METAVERSE_AUTH_DATA_DIR=DATA)
     kw = {"start_new_session": True} if os.name != "nt" else {}
-    p = subprocess.Popen([sys.executable] + args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                         env=env, **kw)
+    p = subprocess.Popen([sys.executable] + args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=env, **kw)
     procs.append(p)
     return p
 
@@ -61,22 +70,49 @@ def show(tag, trace, levels=("phase", "success", "error"), n=99):
 
 ok = True
 try:
-    shutil.rmtree(DATA, ignore_errors=True); os.makedirs(DATA, exist_ok=True)
+    shutil.rmtree(DATA, ignore_errors=True)
+    os.makedirs(DATA, exist_ok=True)
     spawn(["src/server.py", "--port", str(SP)], "srv.log")
     wait(f"http://127.0.0.1:{SP}/api/ping", "scenario server")
-    spawn(["src/device_app.py", "--profile", "alice", "--port", str(AP),
-           "--server", f"127.0.0.1:{SP}", "--data-dir", DATA], "alice.log")
-    spawn(["src/device_app.py", "--profile", "bob", "--port", str(BP),
-           "--server", f"127.0.0.1:{SP}", "--data-dir", DATA], "bob.log")
+    spawn(
+        [
+            "src/device_app.py",
+            "--profile",
+            "alice",
+            "--port",
+            str(AP),
+            "--server",
+            f"127.0.0.1:{SP}",
+            "--data-dir",
+            DATA,
+        ],
+        "alice.log",
+    )
+    spawn(
+        [
+            "src/device_app.py",
+            "--profile",
+            "bob",
+            "--port",
+            str(BP),
+            "--server",
+            f"127.0.0.1:{SP}",
+            "--data-dir",
+            DATA,
+        ],
+        "bob.log",
+    )
     wait(f"http://127.0.0.1:{AP}/api/health", "alice device")
     wait(f"http://127.0.0.1:{BP}/api/health", "bob device")
     print("[1] all three processes up")
 
-    r = post(AP, "/api/register", {"id": "alice", "pw": "pa", "avatar": "AvtA",
-                                     "avatar_seed": 77, "bio_seed": 1})
+    r = post(
+        AP, "/api/register", {"id": "alice", "pw": "pa", "avatar": "AvtA", "avatar_seed": 77, "bio_seed": 1}
+    )
     assert r["ok"], "alice registration failed"
-    r2 = post(BP, "/api/register", {"id": "bob", "pw": "pb", "avatar": "AvtB",
-                                      "avatar_seed": 4, "bio_seed": 2})
+    r2 = post(
+        BP, "/api/register", {"id": "bob", "pw": "pb", "avatar": "AvtB", "avatar_seed": 4, "bio_seed": 2}
+    )
     assert r2["ok"], "bob registration failed"
     print("[2] both registered")
     show("alice", r["trace"])
@@ -96,13 +132,16 @@ try:
     print("[5] impostor face refused:")
     show("alice", imp["trace"], levels=("error",))
 
-    post(AP, "/api/login", {"id": "alice", "pw": "pa"})   # re-unlock after the failures
+    post(AP, "/api/login", {"id": "alice", "pw": "pa"})  # re-unlock after the failures
 
     print("[6] avatar-to-avatar authentication…")
     # Signed-in devices stay in the scene and answer requests on their own
     post(BP, "/api/interact", {"mode": "listen"})
     post(AP, "/api/interact", {"mode": "peer", "peer": "AvtB"})
-    done = lambda s: s["interact"] and s["interact"]["status"] in ("success", "failed")
+
+    def done(s):
+        return s["interact"] and s["interact"]["status"] in ("success", "failed")
+
     end = time.time() + 45
     while time.time() < end:
         a, b = get(AP, "/api/state"), get(BP, "/api/state")
@@ -119,8 +158,10 @@ try:
     print(f"[7] SK_ij AGREED: {ia['SK_ij'][:32]}…")
 
     obs = get(SP, "/api/observer")
-    print(f"[8] observer: {len(obs['blockchain'])} ledger entries, "
-          f"{len(obs['server_db'])} server records, {len(obs['events'])} wire events")
+    print(
+        f"[8] observer: {len(obs['blockchain'])} ledger entries, "
+        f"{len(obs['server_db'])} server records, {len(obs['events'])} wire events"
+    )
     print(f"    server stores per user: {obs['server_fields']}")
     leaked = [f for f in obs["server_fields"] if f in obs["never_stored"]]
     assert not leaked, f"server is storing secrets: {leaked}"
@@ -134,11 +175,16 @@ try:
     print(f"[10] console page served ({len(console)} bytes)")
 
     print("[11] attacks:")
-    for kind, body in [("clone", {}), ("tamper", {}), ("stale", {}), ("notify", {}),
-                       ("replay", {"device": "alice"})]:
+    for kind, body in [
+        ("clone", {}),
+        ("tamper", {}),
+        ("stale", {}),
+        ("notify", {}),
+        ("replay", {"device": "alice"}),
+    ]:
         r = post(SP, f"/api/attack/{kind}", body)
         v = r.get("verdict", r.get("error"))
-        print(f"    {kind:<9} -> {v}   ({r.get('server_said','')[:52]})")
+        print(f"    {kind:<9} -> {v}   ({r.get('server_said', '')[:52]})")
         assert v == "blocked", f"attack '{kind}' was NOT blocked: {r}"
 
     # Deepfake: put both avatars in the scene, forge one, then authenticate against it.
@@ -153,11 +199,11 @@ try:
             break
         time.sleep(0.6)
     res = get(AP, "/api/state")["interact"]
-    print(f"    authentication against the deepfake -> {res['status']}: {res.get('error','')[:60]}")
+    print(f"    authentication against the deepfake -> {res['status']}: {res.get('error', '')[:60]}")
     assert res["status"] == "failed", "a deepfaked avatar was accepted!"
 
     # Perfect copy + intercepted messages: the look is genuine, the secrets are not
-    time.sleep(1.5)                       # let Bob's device restore its genuine avatar
+    time.sleep(1.5)  # let Bob's device restore its genuine avatar
     tk = post(SP, "/api/attack/takeover", {"avt": "AvtB"})
     assert tk.get("verdict") == "armed", f"takeover not armed: {tk}"
     post(AP, "/api/interact", {"mode": "peer", "peer": "AvtB"})
@@ -168,13 +214,15 @@ try:
             break
         time.sleep(0.6)
     res = get(AP, "/api/state")["interact"]
-    print(f"    perfect-copy takeover -> {res['status']}: {res.get('error','')[:60]}")
+    print(f"    perfect-copy takeover -> {res['status']}: {res.get('error', '')[:60]}")
     assert res["status"] == "failed", "a perfect-copy impostor was accepted!"
     print("\nALL CHECKS PASSED")
 except AssertionError as e:
-    ok = False; print(f"\nFAILED: {e}")
+    ok = False
+    print(f"\nFAILED: {e}")
 except Exception as e:
-    ok = False; print(f"\nERROR: {type(e).__name__}: {e}")
+    ok = False
+    print(f"\nERROR: {type(e).__name__}: {e}")
 finally:
     for p in procs:
         if p.poll() is None:
@@ -183,12 +231,14 @@ finally:
                     os.killpg(os.getpgid(p.pid), signal.SIGTERM)
                 else:
                     p.terminate()
-            except Exception:                                   # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 pass
     for p in procs:
         try:
             p.wait(timeout=5)
-        except Exception:                                       # noqa: BLE001
-            try: p.kill()
-            except Exception: pass
+        except Exception:  # noqa: BLE001
+            try:
+                p.kill()
+            except Exception:
+                pass
 sys.exit(0 if ok else 1)

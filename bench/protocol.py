@@ -11,6 +11,7 @@ Also records one sample of every protocol message for comm_cost.py.
 
 Usage: python bench/protocol.py [--runs N] [--label laptop]
 """
+
 import argparse
 import contextlib
 import io
@@ -22,9 +23,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-os.environ.setdefault('METAVERSE_AUTH_DATA_DIR', tempfile.mkdtemp(prefix='metaverse_auth_bench_'))
-
-from common import PAPER_COMPUTATION, PAPER_LOGIN_OPS, load_json, machine_info, save_json
+os.environ.setdefault("METAVERSE_AUTH_DATA_DIR", tempfile.mkdtemp(prefix="metaverse_auth_bench_"))
 
 import requests
 from werkzeug.serving import make_server
@@ -33,11 +32,12 @@ import biometric_sim
 import crypto_utils
 import mobile_client_sim as client
 import server
+from common import PAPER_COMPUTATION, PAPER_LOGIN_OPS, load_json, machine_info, save_json
 
 # ---------------------------------------------------------
 # Instrumentation: per-thread operation counters and HTTP wait time
 # ---------------------------------------------------------
-counters = {}          # thread name -> Counter
+counters = {}  # thread name -> Counter
 counters_lock = threading.Lock()
 
 
@@ -51,12 +51,13 @@ def counted(op, fn):
     def wrapper(*a, **kw):
         count(op)
         return fn(*a, **kw)
+
     return wrapper
 
 
 def instrument():
     h_counted = counted("Th", crypto_utils.h)
-    crypto_utils.h = h_counted            # used by mask()/h_mask() internally
+    crypto_utils.h = h_counted  # used by mask()/h_mask() internally
     server.h = h_counted
     client.h = h_counted
     client.Rep_BIO = counted("Tf", crypto_utils.Rep_BIO)
@@ -65,8 +66,12 @@ def instrument():
     ECCurveSim.derive_shared_secret = staticmethod(counted("Tm", ECCurveSim.derive_shared_secret))
     ECCurveSim.generate_private_key = staticmethod(counted("T_keygen", ECCurveSim.generate_private_key))
     for mod in (client, server):
-        for name, op in (("sym_ENC", "T_sym_enc"), ("sym_DEC", "T_sym_dec"),
-                         ("asym_ENC", "T_ecies_enc"), ("asym_DEC", "T_ecies_dec")):
+        for name, op in (
+            ("sym_ENC", "T_sym_enc"),
+            ("sym_DEC", "T_sym_dec"),
+            ("asym_ENC", "T_ecies_enc"),
+            ("asym_DEC", "T_ecies_dec"),
+        ):
             if hasattr(mod, name):
                 setattr(mod, name, counted(op, getattr(mod, name)))
 
@@ -75,7 +80,7 @@ def instrument():
     client.rescan_biometric = lambda emb, noise_std=0.005: real_rescan(emb, noise_std)
 
 
-http_wait = {}         # thread name -> seconds spent inside requests calls
+http_wait = {}  # thread name -> seconds spent inside requests calls
 
 
 def track_http():
@@ -90,12 +95,13 @@ def track_http():
                 name = threading.current_thread().name
                 with counters_lock:
                     http_wait[name] = http_wait.get(name, 0.0) + time.perf_counter() - start
+
         setattr(requests, verb, timed)
 
 
-server_time = Counter()   # endpoint -> total seconds inside the handler
-server_ops = {}           # endpoint -> Counter of ops (collected from handler threads)
-captured = {}             # message type -> one sample body
+server_time = Counter()  # endpoint -> total seconds inside the handler
+server_ops = {}  # endpoint -> Counter of ops (collected from handler threads)
+captured = {}  # message type -> one sample body
 
 
 def time_endpoints():
@@ -116,6 +122,7 @@ def time_endpoints():
                     delta = Counter(counters.get(name, Counter()))
                     delta.subtract(before)
                     server_ops.setdefault(_ep, Counter()).update(+delta)
+
         server.app.view_functions[endpoint] = timed
 
     real_deliver = server.deliver
@@ -123,6 +130,7 @@ def time_endpoints():
     def capture_deliver(to, msg_type, sender, body):
         captured.setdefault(msg_type, body)
         return real_deliver(to, msg_type, sender, body)
+
     server.deliver = capture_deliver
 
     real_post = requests.post
@@ -134,6 +142,7 @@ def time_endpoints():
                 captured.setdefault(f"{name}_request", json)
                 captured.setdefault(f"{name}_response", resp.json())
         return resp
+
     requests.post = capture_post
 
 
@@ -160,13 +169,31 @@ def run(runs, server_addr):
     for i in range(2):
         tag = f"bench{i}_{os.getpid()}"
         u = {"profile": tag, "id": tag, "pw": f"pw_{tag}", "avt": f"Avt_{tag}", "seed": 500 + i}
-        assert quiet(client.run_register, client.parse_args(
-            ["register", server_addr, "--user", u["profile"], "--id", u["id"], "--pw", u["pw"],
-             "--avatar", u["avt"], "--bio-seed", str(u["seed"])]))
+        assert quiet(
+            client.run_register,
+            client.parse_args(
+                [
+                    "register",
+                    server_addr,
+                    "--user",
+                    u["profile"],
+                    "--id",
+                    u["id"],
+                    "--pw",
+                    u["pw"],
+                    "--avatar",
+                    u["avt"],
+                    "--bio-seed",
+                    str(u["seed"]),
+                ]
+            ),
+        )
         users.append(u)
 
     def args(u, command, *extra):
-        return client.parse_args([command, server_addr, "--user", u["profile"], "--id", u["id"], "--pw", u["pw"], *extra])
+        return client.parse_args(
+            [command, server_addr, "--user", u["profile"], "--id", u["id"], "--pw", u["pw"], *extra]
+        )
 
     # ---- Login & authentication (the phase the paper's Table V compares) ----
     login = {"user_ms": [], "server_ms": [], "user_ops": None, "server_ops": None}
@@ -204,20 +231,24 @@ def run(runs, server_addr):
 
 
 def summarize(samples):
-    return {"mean": statistics.mean(samples), "median": statistics.median(samples),
-            "stdev": statistics.stdev(samples) if len(samples) > 1 else 0.0, "n": len(samples)}
+    return {
+        "mean": statistics.mean(samples),
+        "median": statistics.median(samples),
+        "stdev": statistics.stdev(samples) if len(samples) > 1 else 0.0,
+        "n": len(samples),
+    }
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runs', type=int, default=30)
-    parser.add_argument('--label', default='this-machine')
+    parser.add_argument("--runs", type=int, default=30)
+    parser.add_argument("--label", default="this-machine")
     args = parser.parse_args()
 
     instrument()
     track_http()
     time_endpoints()
-    srv = make_server('127.0.0.1', 0, server.app, threaded=True)
+    srv = make_server("127.0.0.1", 0, server.app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     addr = f"127.0.0.1:{srv.server_port}"
 
@@ -236,35 +267,63 @@ if __name__ == '__main__':
         return sum(n * prim[op] for op, n in ops.items() if op in prim)
 
     print(f"\nLogin & authentication phase, {args.runs} runs on {args.label}")
-    print(f"  user   computation: {summarize(login['user_ms'])['median']:8.3f} ms (median)   ops {login['user_ops']}")
-    print(f"  server computation: {summarize(login['server_ms'])['median']:8.3f} ms (median)   ops {login['server_ops']}")
+    print(
+        f"  user   computation: {summarize(login['user_ms'])['median']:8.3f} "
+        f"ms (median)   ops {login['user_ops']}"
+    )
+    print(
+        f"  server computation: {summarize(login['server_ms'])['median']:8.3f} "
+        f"ms (median)   ops {login['server_ops']}"
+    )
     est_u, est_s = estimate(login["user_ops"]), estimate(login["server_ops"])
     if est_u is not None:
         print(f"  op-count estimate : user {est_u:.4f} ms, server {est_s:.4f} ms")
         paper_u = PAPER_LOGIN_OPS["user"]["Tf"] * prim["Tf"] + PAPER_LOGIN_OPS["user"]["Th"] * prim["Th"]
         paper_s = PAPER_LOGIN_OPS["server"]["Th"] * prim["Th"]
-        print(f"  paper's op model (user Tf+8Th, server 6Th) with our timings: user {paper_u:.4f} ms, server {paper_s:.4f} ms")
-    print(f"  paper reported    : user {PAPER_COMPUTATION['Proposed (paper)'][0]} ms, server {PAPER_COMPUTATION['Proposed (paper)'][1]} ms")
+        print(
+            f"  paper's op model (user Tf+8Th, server 6Th) with our "
+            f"timings: user {paper_u:.4f} ms, server {paper_s:.4f} ms"
+        )
+    print(
+        f"  paper reported    : user {PAPER_COMPUTATION['Proposed (paper)'][0]} "
+        f"ms, server {PAPER_COMPUTATION['Proposed (paper)'][1]} ms"
+    )
 
     print(f"\nAvatar-to-avatar authentication phase, {len(avatar['initiator_ms'])} runs")
     print(f"  initiator Ui computation: {summarize(avatar['initiator_ms'])['median']:8.3f} ms (median)")
     print(f"  responder Uj computation: {summarize(avatar['responder_ms'])['median']:8.3f} ms (median)")
-    print(f"  server (D3/D4)          : {summarize(avatar['server_ms'])['median']:8.3f} ms (median)   ops {avatar['server_ops']}")
+    print(
+        f"  server (D3/D4)          : {summarize(avatar['server_ms'])['median']:8.3f} "
+        f"ms (median)   ops {avatar['server_ops']}"
+    )
 
-    path = save_json(f"protocol_{args.label}.json", {
-        "label": args.label, "machine": machine_info(), "runs": args.runs,
-        "login": {"user_ms": summarize(login["user_ms"]), "server_ms": summarize(login["server_ms"]),
-                  "user_ops": login["user_ops"], "server_ops": login["server_ops"],
-                  "estimate_ms": {"user": est_u, "server": est_s}},
-        "avatar": {k: summarize(v) for k, v in avatar.items() if k.endswith("_ms")} | {"server_ops": avatar["server_ops"]},
-    })
+    path = save_json(
+        f"protocol_{args.label}.json",
+        {
+            "label": args.label,
+            "machine": machine_info(),
+            "runs": args.runs,
+            "login": {
+                "user_ms": summarize(login["user_ms"]),
+                "server_ms": summarize(login["server_ms"]),
+                "user_ops": login["user_ops"],
+                "server_ops": login["server_ops"],
+                "estimate_ms": {"user": est_u, "server": est_s},
+            },
+            "avatar": {k: summarize(v) for k, v in avatar.items() if k.endswith("_ms")}
+            | {"server_ops": avatar["server_ops"]},
+        },
+    )
     save_json("messages_sample.json", captured)
 
     # What each party keeps after registration (for the memory cost)
     local = client.load_client_db()[f"bench0_{os.getpid()}"]
-    save_json("storage_sample.json", {
-        "user": local,
-        "server": server.find_record_by_avatar(server.load_db(), local["avt_i"]),
-        "blockchain": {"HID": local["HID_i"], "PK": server.blockchain.retrieve(local["HID_i"])},
-    })
+    save_json(
+        "storage_sample.json",
+        {
+            "user": local,
+            "server": server.find_record_by_avatar(server.load_db(), local["avt_i"]),
+            "blockchain": {"HID": local["HID_i"], "PK": server.blockchain.retrieve(local["HID_i"])},
+        },
+    )
     print(f"\nSaved {os.path.relpath(path)}, results/messages_sample.json and results/storage_sample.json")

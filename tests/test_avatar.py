@@ -27,12 +27,15 @@ def test_perfect_clone_captures_identically():
     assert capture_appearance(forge_appearance(avatar, 0.0)) == capture_appearance(avatar)
 
 
-@pytest.mark.parametrize("mutate", [
-    lambda d: d.pop("geometry"),
-    lambda d: d["texture"].__setitem__("skin_rgb", [300, 0, 0]),
-    lambda d: d.__setitem__("accessories", [{"name": "jetpack", "offset": [0, 0, 0]}]),
-    lambda d: d.__setitem__("accessories", [{"name": "hat", "offset": [0, 0, 0]}] * 4),
-])
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d.pop("geometry"),
+        lambda d: d["texture"].__setitem__("skin_rgb", [300, 0, 0]),
+        lambda d: d.__setitem__("accessories", [{"name": "jetpack", "offset": [0, 0, 0]}]),
+        lambda d: d.__setitem__("accessories", [{"name": "hat", "offset": [0, 0, 0]}] * 4),
+    ],
+)
 def test_malformed_config_rejected(mutate):
     d = AvatarConfig.from_seed(3).to_dict()
     d = json.loads(json.dumps(d))

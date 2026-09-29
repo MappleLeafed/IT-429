@@ -6,10 +6,12 @@ Writes results/fig5_computation.png and results/fig6_communication.png.
 
 Usage: python bench/plots.py [--label laptop]
 """
+
 import argparse
 import os
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
@@ -50,15 +52,21 @@ def fig_computation(label):
     bar = dict(height=0.6, edgecolor=SURFACE, linewidth=2)
     ax.barh(y, user, color=SERIES_1, label="User device", **bar)
     ax.barh(y, srv, left=user, color=SERIES_2, label="Scenario server", **bar)
-    for i, (u, s) in enumerate(zip(user, srv)):
+    for i, (u, s) in enumerate(zip(user, srv, strict=True)):
         ax.text(u + s + 2, i, f"{u + s:.2f} ms", va="center", fontsize=9, color=TEXT)
     ax.set_yticks(list(y), names, color=TEXT)
     ax.invert_yaxis()
-    ax.set_xlim(0, max(u + s for u, s in zip(user, srv)) * 1.18)
+    ax.set_xlim(0, max(u + s for u, s in zip(user, srv, strict=True)) * 1.18)
     style(ax, "Login & authentication computation cost", "milliseconds (lower is better)")
-    ax.legend(loc="upper right", frameon=False, labelcolor=TEXT_2)   # top rows are short: free space
-    fig.text(0.01, 0.01, "* paper's operation model (user Tf + 8Th, server 6Th) with primitives timed on this machine; "
-             "other rows are the paper's Table V (phone / laptop).", fontsize=7.5, color=TEXT_2)
+    ax.legend(loc="upper right", frameon=False, labelcolor=TEXT_2)  # top rows are short: free space
+    fig.text(
+        0.01,
+        0.01,
+        "* paper's operation model (user Tf + 8Th, server 6Th) with primitives timed on this machine; "
+        "other rows are the paper's Table V (phone / laptop).",
+        fontsize=7.5,
+        color=TEXT_2,
+    )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     path = os.path.join(RESULTS_DIR, "fig5_computation.png")
     fig.savefig(path, dpi=160, facecolor=SURFACE)
@@ -87,9 +95,9 @@ def fig_communication():
     return path
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('--label', default='this-machine')
+    parser.add_argument("--label", default="this-machine")
     args = parser.parse_args()
     for p in (fig_computation(args.label), fig_communication()):
         print(f"Saved {os.path.relpath(p)}")

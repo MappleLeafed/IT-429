@@ -35,18 +35,10 @@ import time
 import requests
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+from serve import lan_ip  # noqa: E402
+
 procs = []
-
-
-def lan_ip():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        s.close()
 
 
 def free(port):
@@ -64,10 +56,10 @@ def spawn(args, name, data_dir):
 
 
 def stop(*_):
-    for name, p in procs:
+    for _name, p in procs:
         if p.poll() is None:
             p.terminate()
-    for name, p in procs:
+    for _name, p in procs:
         try:
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -90,30 +82,35 @@ def wait_up(url, what, timeout=20):
 
 
 def main():
-    sys.stdout.reconfigure(line_buffering=True)   # show the URLs immediately, even when piped
+    sys.stdout.reconfigure(line_buffering=True)  # show the URLs immediately, even when piped
     ap = argparse.ArgumentParser(description="Run the MetaverseAuth demo")
-    ap.add_argument('--role', choices=['all', 'server', 'devices'], default='all',
-                    help="all: everything on this laptop; server: SS_j + console; devices: user devices only")
-    ap.add_argument('--server', default=None,
-                    help="devices role: the scenario server as IP or IP:PORT (the other laptop)")
-    ap.add_argument('--users', nargs='+', default=['alice', 'bob'])
-    ap.add_argument('--port', type=int, default=5000, help="scenario server port")
-    ap.add_argument('--device-port', type=int, default=5101, help="first device agent port")
-    ap.add_argument('--data-dir', default=os.path.join(ROOT, 'data'))
-    ap.add_argument('--fresh', action='store_true', help="wipe this laptop's demo state before starting")
+    ap.add_argument(
+        "--role",
+        choices=["all", "server", "devices"],
+        default="all",
+        help="all: everything on this laptop; server: SS_j + console; devices: user devices only",
+    )
+    ap.add_argument(
+        "--server", default=None, help="devices role: the scenario server as IP or IP:PORT (the other laptop)"
+    )
+    ap.add_argument("--users", nargs="+", default=["alice", "bob"])
+    ap.add_argument("--port", type=int, default=5000, help="scenario server port")
+    ap.add_argument("--device-port", type=int, default=5101, help="first device agent port")
+    ap.add_argument("--data-dir", default=os.path.join(ROOT, "data"))
+    ap.add_argument("--fresh", action="store_true", help="wipe this laptop's demo state before starting")
     args = ap.parse_args()
 
-    run_server = args.role in ('all', 'server')
-    run_devices = args.role in ('all', 'devices')
-    if args.role == 'devices' and not args.server:
+    run_server = args.role in ("all", "server")
+    run_devices = args.role in ("all", "devices")
+    if args.role == "devices" and not args.server:
         sys.exit("--role devices needs --server <IP of the laptop running the server>")
     server_addr = args.server or f"127.0.0.1:{args.port}"
-    if ':' not in server_addr:
+    if ":" not in server_addr:
         server_addr += f":{args.port}"
 
     if args.fresh and os.path.isdir(args.data_dir):
         for name in os.listdir(args.data_dir):
-            if name == '.gitkeep':          # tracked placeholder that keeps data/ in the repo
+            if name == ".gitkeep":  # tracked placeholder that keeps data/ in the repo
                 continue
             path = os.path.join(args.data_dir, name)
             if os.path.isdir(path):
@@ -122,27 +119,42 @@ def main():
                 os.remove(path)
     os.makedirs(args.data_dir, exist_ok=True)
 
-    ports = ([args.port] if run_server else []) + \
-            ([args.device_port + i for i in range(len(args.users))] if run_devices else [])
+    ports = ([args.port] if run_server else []) + (
+        [args.device_port + i for i in range(len(args.users))] if run_devices else []
+    )
     busy = [p for p in ports if not free(p)]
     if busy:
-        sys.exit(f"Ports already in use: {busy}. Stop whatever is on them (an earlier demo?), "
-                 f"or pass --port / --device-port.")
+        sys.exit(
+            f"Ports already in use: {busy}. Stop whatever is on them (an earlier demo?), "
+            f"or pass --port / --device-port."
+        )
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
 
     if run_server:
-        spawn([os.path.join('src', 'server.py'), '--port', str(args.port)], 'server', args.data_dir)
+        spawn([os.path.join("src", "server.py"), "--port", str(args.port)], "server", args.data_dir)
         wait_up(f"http://127.0.0.1:{args.port}/api/ping", "scenario server")
     elif not wait_up(f"http://{server_addr}/api/ping", "scenario server", timeout=6):
         print("    Check the IP, that the server laptop is running, and its Windows Firewall prompt.")
 
     if run_devices:
         for i, user in enumerate(args.users):
-            spawn([os.path.join('src', 'device_app.py'), '--profile', user,
-                   '--port', str(args.device_port + i), '--server', server_addr,
-                   '--data-dir', args.data_dir], user, args.data_dir)
+            spawn(
+                [
+                    os.path.join("src", "device_app.py"),
+                    "--profile",
+                    user,
+                    "--port",
+                    str(args.device_port + i),
+                    "--server",
+                    server_addr,
+                    "--data-dir",
+                    args.data_dir,
+                ],
+                user,
+                args.data_dir,
+            )
         for i in range(len(args.users)):
             wait_up(f"http://127.0.0.1:{args.device_port + i}/api/health", f"device {args.users[i]}")
 
@@ -152,13 +164,15 @@ def main():
     if run_server:
         print(f"  Console (project this)   http://127.0.0.1:{args.port}")
         print(f"                           http://{ip}:{args.port}   from other devices")
-        if args.role == 'server':
-            print(f"\n  On the other laptop run:\n    python run_demo.py --role devices --server {ip} --fresh")
+        if args.role == "server":
+            print(
+                f"\n  On the other laptop run:\n    python run_demo.py --role devices --server {ip} --fresh"
+            )
     if run_devices:
         for i, user in enumerate(args.users):
             print(f"  {user + ' device':<24} http://127.0.0.1:{args.device_port + i}")
         print(f"  Scenario server          {server_addr}")
-    print(f"\n  Tip: press 'Presenter' on the console for a guided walkthrough.")
+    print("\n  Tip: press 'Presenter' on the console for a guided walkthrough.")
     print(f"  State in {os.path.abspath(args.data_dir)}   |   Ctrl-C to stop\n{line}\n")
 
     try:
@@ -172,5 +186,5 @@ def main():
         stop()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

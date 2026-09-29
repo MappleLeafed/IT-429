@@ -1,30 +1,57 @@
+"""
+User device SD_i (paper Section IV), as a command-line client.
+
+Implements the user side of registration (IV-B), login and mutual
+authentication (IV-C), and avatar-to-avatar authentication (IV-D), talking to
+the scenario server over HTTP. The web demo's device agent (device_app.py)
+calls the same functions.
+
+Usage: python mobile_client_sim.py <register|login|interact> <SERVER[:PORT]> [options]
+"""
+
 import argparse
-import sys
-import time
+import hmac
 import json
 import os
+import sys
+import time
+
 import requests
 
-from config import DEFAULT_PORT, NONCE_LEN, TS_WINDOW, INTERACT_TIMEOUT, DATA_DIR
-from crypto_utils import FE_T, ECCurveSim, h, mask, sym_ENC, sym_DEC, asym_DEC, xor_bytes, generate_random_nonce, Gen_BIO, Rep_BIO
+import storage
 from avatar_sim import AvatarConfig, capture_appearance
 from biometric_sim import create_biometric_template, rescan_biometric
+from config import DATA_DIR, DEFAULT_PORT, INTERACT_TIMEOUT, NONCE_LEN, TS_WINDOW
+from crypto_utils import (
+    FE_T,
+    ECCurveSim,
+    Gen_BIO,
+    Rep_BIO,
+    asym_DEC,
+    generate_random_nonce,
+    h,
+    mask,
+    sym_DEC,
+    sym_ENC,
+    xor_bytes,
+)
 
-CLIENT_DB_FILE = os.path.join(DATA_DIR, 'client_db.json')
+CLIENT_DB_FILE = os.path.join(DATA_DIR, "client_db.json")
+
 
 def save_client_db(data):
-    with open(CLIENT_DB_FILE, 'w') as f:
-        json.dump(data, f, indent=4)
+    storage.write_json(CLIENT_DB_FILE, data)
+
 
 def load_client_db():
-    if not os.path.exists(CLIENT_DB_FILE):
-        return {}
-    with open(CLIENT_DB_FILE, 'r') as f:
-        return json.load(f)
+    """Profiles registered on this device: {profile: stored SD_i values}."""
+    return storage.read_json(CLIENT_DB_FILE)
+
 
 def base_url(server):
     """Accepts 'IP' or 'IP:PORT'."""
-    return f"http://{server}" if ':' in server else f"http://{server}:{DEFAULT_PORT}"
+    return f"http://{server}" if ":" in server else f"http://{server}:{DEFAULT_PORT}"
+
 
 def fetch_params(server):
     """Retrieves the public system parameters published in the Initialization phase."""
@@ -32,18 +59,22 @@ def fetch_params(server):
     resp.raise_for_status()
     return resp.json()
 
+
 def default_avatar_seed(avt_i):
     """Deterministic avatar design for an avatar name when --avatar-seed is not given."""
-    return int.from_bytes(h("avatar-seed", avt_i)[:4], 'big')
+    return int.from_bytes(h("avatar-seed", avt_i)[:4], "big")
+
 
 def sk_storage_key(ID_i, PW_i, r_i):
     """Key protecting sk_i at rest; domain-separated from the h(ID_i || PW_i || r_i) mask."""
     return h("sk_i-at-rest", ID_i, PW_i, r_i)
 
+
 def unlock_private_key(user, ID_i, PW_i, r_i):
     """Recovers sk_i from the local DB. Raises on wrong credentials (AES-GCM tag check)."""
     pem = sym_DEC(sk_storage_key(ID_i, PW_i, r_i), bytes.fromhex(user["enc_sk_i"]))
     return ECCurveSim.deserialize_private_key(pem)
+
 
 def run_register(args):
     url = f"{base_url(args.server)}/api/register"
@@ -64,19 +95,21 @@ def run_register(args):
     # Real pipeline: Camera -> Face Detection -> FaceNet/ArcFace -> 128-d vector -> Quantize -> 32 bytes
     face_embedding, BIO_i = create_biometric_template(user_seed=args.bio_seed)
 
-    print(f"\n--- [PHASE 2: REGISTRATION] ---")
+    print("\n--- [PHASE 2: REGISTRATION] ---")
     print(f"[*] Starting Registration for User: {ID_i} (profile '{args.user}')")
     print(f"  [+] Captured Face Embedding: {face_embedding.shape[0]}-dim vector")
     print(f"      Sample dims: [{', '.join(f'{v:.4f}' for v in face_embedding[:6])}...]")
     print(f"      Quantized BIO_i (32 bytes): {BIO_i.hex()[:32]}...")
 
     # Fuzzy Extractor: Gen(BIO_i) -> (r_i, sigma_i)
-    print(f"  [+] Running Fuzzy Extractor Gen(BIO_i) to derive Biometric Key (r_i) and Helper Data (sigma_i)...")
+    print(
+        "  [+] Running Fuzzy Extractor Gen(BIO_i) to derive Biometric Key (r_i) and Helper Data (sigma_i)..."
+    )
     r_i, sigma_i = Gen_BIO(BIO_i)
     print(f"      r_i (biometric key): {r_i.hex()[:16]}...")
 
     # Random selection
-    print(f"  [+] Generating random nonce (x1) and ECC Keypair (sk_i, PK_i)...")
+    print("  [+] Generating random nonce (x1) and ECC Keypair (sk_i, PK_i)...")
     x1 = generate_random_nonce()
     sk_i = ECCurveSim.generate_private_key()
     PK_i = ECCurveSim.derive_public_key(sk_i)
@@ -94,11 +127,11 @@ def run_register(args):
         "PK_i": PK_i_pem,
         "avt_i": avt_i,
         # Avatar as presented in the XR registration session; SS_j captures Img_i from it
-        "avatar": avatar.to_dict()
+        "avatar": avatar.to_dict(),
     }
 
     print(f"  [+] Presenting avatar design (seed {avatar_seed}) for first-image capture...")
-    print(f"[*] Sending Registration Request to Server (HID_i, PK_i, avt_i, avatar)...")
+    print("[*] Sending Registration Request to Server (HID_i, PK_i, avt_i, avatar)...")
     start_net = time.time()
     resp = requests.post(url, json=payload)
     net_time = time.time() - start_net
@@ -108,21 +141,21 @@ def run_register(args):
         return False
 
     data = resp.json()
-    K = data['K']
+    K = data["K"]
 
     # Resume Computation Timer
     start_comp2 = time.time()
 
     # Decrypt using User's Private Key (ECIES)
-    print(f"  [+] Received Server Payload. Decrypting ECIES payload with Private Key (sk_i)...")
+    print("  [+] Received Server Payload. Decrypting ECIES payload with Private Key (sk_i)...")
     decrypted_bytes = asym_DEC(sk_i, bytes.fromhex(K))
-    dec_data = json.loads(decrypted_bytes.decode('utf-8'))
+    dec_data = json.loads(decrypted_bytes.decode("utf-8"))
 
     RID_i = bytes.fromhex(dec_data["RID_i"])
     D1 = bytes.fromhex(dec_data["D1"])
-    print(f"      Successfully recovered RID_i and D1!")
+    print("      Successfully recovered RID_i and D1!")
 
-    print(f"  [+] Masking parameters via XOR (HRID_i, HD1) and computing local integrity (UG_i)...")
+    print("  [+] Masking parameters via XOR (HRID_i, HD1) and computing local integrity (UG_i)...")
     HRID_i = xor_bytes(RID_i, h(ID_i, PW_i, r_i))
     HD1 = xor_bytes(D1, h(ID_i, PW_i, r_i))
     UG_i = h(RID_i, D1, PW_i, r_i, avt_i)
@@ -132,10 +165,9 @@ def run_register(args):
     # Deviation: sk_i is also kept, because avatar authentication needs D8 = D7 * sk_i,
     # but only encrypted under a key derived from (ID_i, PW_i, r_i).
     # The face embedding seed is stored only for simulation (to re-generate the same face).
-    print(f"  [+] Storing masked parameters securely in local device DB...")
-    print(f"      NOTE: ID_i, PW_i, BIO_i are NOT stored (per paper's security model)")
-    db = load_client_db()
-    db[args.user] = {
+    print("  [+] Storing masked parameters securely in local device DB...")
+    print("      NOTE: ID_i, PW_i, BIO_i are NOT stored (per paper's security model)")
+    profile = {
         "HID_i": HID_i_hex,
         "sigma_i": sigma_i.hex(),
         "avt_i": avt_i,
@@ -147,9 +179,12 @@ def run_register(args):
         "avatar": avatar.to_dict(),
         # Simulation-only: store the embedding seed so login can re-generate
         # the same "face" with noise. In real life, the camera re-captures.
-        "_sim_embedding_seed": args.bio_seed
+        "_sim_embedding_seed": args.bio_seed,
     }
-    save_client_db(db)
+    with storage.lock:  # read-modify-write of the device's profile file
+        db = load_client_db()
+        db[args.user] = profile
+        save_client_db(db)
 
     comp_time_2 = time.time() - start_comp2
 
@@ -158,6 +193,7 @@ def run_register(args):
     print(f"  - Network/Server Time: {net_time * 1000:.2f} ms")
     print(f"  - Identity Anchored to HID: {HID_i_hex[:10]}...")
     return True
+
 
 def run_login(args):
     url = f"{base_url(args.server)}/api/login"
@@ -171,7 +207,7 @@ def run_login(args):
     HID_i_hex = user["HID_i"]
     SID_j = fetch_params(args.server)["SID_j"]
 
-    print(f"\n--- [PHASE 3: LOGIN & AUTHENTICATION] ---")
+    print("\n--- [PHASE 3: LOGIN & AUTHENTICATION] ---")
     print(f"[*] Initiating Login for profile '{args.user}' (HID stays on device)...")
 
     start_comp = time.time()
@@ -187,7 +223,7 @@ def run_login(args):
     original_embedding, original_bio = create_biometric_template(user_seed=embedding_seed)
     noisy_embedding, noisy_bio, byte_errors, cosine_sim = rescan_biometric(original_embedding)
 
-    print(f"  [+] Biometric Re-scan (simulating noisy face capture)...")
+    print("  [+] Biometric Re-scan (simulating noisy face capture)...")
     print(f"      Original quantized: {original_bio.hex()[:32]}...")
     print(f"      Re-scan quantized:  {noisy_bio.hex()[:32]}...")
     # Diagnostics only: a real device never sees the enrolled template, so the
@@ -196,7 +232,7 @@ def run_login(args):
     print(f"      [sim] Cosine similarity: {cosine_sim:.6f}  (same person: >0.85)")
 
     # Fuzzy Extractor: Rep(BIO'_i, sigma_i) -> r'_i
-    print(f"  [+] Running Fuzzy Extractor Rep(BIO'_i, sigma_i) to reproduce Biometric Key (r_i)...")
+    print("  [+] Running Fuzzy Extractor Rep(BIO'_i, sigma_i) to reproduce Biometric Key (r_i)...")
     try:
         r_i = Rep_BIO(noisy_bio, bytes.fromhex(user["sigma_i"]))
     except ValueError as e:
@@ -213,7 +249,7 @@ def run_login(args):
     # Local Integrity Check: UG'_i = h(RID'_i || D'_1 || PW_i || r'_i || avt_i) =? UG_i
     print("  [+] Verifying Local Integrity Hash (UG_i)...")
     UG_i_calc = h(RID_i, D1, PW_i, r_i, user["avt_i"])
-    if UG_i_calc != bytes.fromhex(user["UG_i"]):
+    if not hmac.compare_digest(UG_i_calc, bytes.fromhex(user["UG_i"])):
         print("[ERROR] Local Integrity Check Failed!")
         print("        Wrong ID, password, or biometric. Aborting login.")
         return False
@@ -226,21 +262,17 @@ def run_login(args):
 
     # MS1 & MS2 (per paper Section IV-C)
     # Use length-prefix to encode avt_i so server can recover exact boundary
-    avt_bytes = user["avt_i"].encode('utf-8')
-    avt_and_x4 = len(avt_bytes).to_bytes(2, 'big') + avt_bytes + x4
+    avt_bytes = user["avt_i"].encode("utf-8")
+    avt_and_x4 = len(avt_bytes).to_bytes(2, "big") + avt_bytes + x4
     MS1 = mask(avt_and_x4, RID_i, D1, T1)
     MS2 = h(RID_i, D1, user["avt_i"], x4, T1)
 
     comp_time_1 = time.time() - start_comp
 
     # MSG1 = {MS1, MS2, T1}: no identifier is sent, so logins are unlinkable
-    payload = {
-        "MS1": MS1.hex(),
-        "MS2": MS2.hex(),
-        "T1": T1
-    }
+    payload = {"MS1": MS1.hex(), "MS2": MS2.hex(), "T1": T1}
 
-    print(f"[*] Sending Login Request to Server...")
+    print("[*] Sending Login Request to Server...")
     start_net = time.time()
     resp = requests.post(url, json=payload)
     net_time = time.time() - start_net
@@ -250,9 +282,9 @@ def run_login(args):
         return False
 
     data = resp.json()
-    T2 = data['T2']
-    MS3_hex = data['MS3']
-    MS4_hex = data['MS4']
+    T2 = data["T2"]
+    MS3_hex = data["MS3"]
+    MS4_hex = data["MS4"]
 
     start_comp2 = time.time()
 
@@ -268,7 +300,7 @@ def run_login(args):
 
     # D2 is 32 bytes (SHA-256 output), x5 is NONCE_LEN bytes
     D2 = D2_x5[:32]
-    x5 = D2_x5[32:32 + NONCE_LEN]
+    x5 = D2_x5[32 : 32 + NONCE_LEN]
 
     # Compute session key: SK = h(avt_i || x4 || D2 || x5 || SID_j || D1)
     print("  [+] Deriving Mutual Session Key (SK) locally...")
@@ -277,7 +309,7 @@ def run_login(args):
     # Verify MS4: MS4' = h(D2 || x5 || D1 || SK || T2)  =? MS4
     print("  [+] Verifying Server's Response Hash (MS4)...")
     MS4_calc = h(D2, x5, D1, SK_bytes, T2)
-    if MS4_calc != bytes.fromhex(MS4_hex):
+    if not hmac.compare_digest(MS4_calc, bytes.fromhex(MS4_hex)):
         print("[ERROR] MS4 verification failed! Server response is invalid.")
         return False
     print("      [OK] MS4 matches -- Server authenticated successfully.")
@@ -292,31 +324,40 @@ def run_login(args):
     print(f"  - Biometric Errors Tolerated: {byte_errors}/{FE_T} bytes")
     print(f"  - Established Session Key (SK): {SK[:16]}...")
     # In-memory session state for the avatar authentication phase
-    return {"avt_i": user["avt_i"], "HID_i": HID_i_hex, "SK": SK_bytes, "sk_i": sk_i, "avatar": user["avatar"]}
+    return {
+        "avt_i": user["avt_i"],
+        "HID_i": HID_i_hex,
+        "SK": SK_bytes,
+        "sk_i": sk_i,
+        "avatar": user["avatar"],
+    }
+
 
 # ---------------------------------------------------------
 # Phase 4: Avatar-to-Avatar Authentication (paper Section IV-D)
 # ---------------------------------------------------------
-REPLAY_FILE = os.path.join(DATA_DIR, 'client_replay.json')
+REPLAY_FILE = os.path.join(DATA_DIR, "client_replay.json")
+
 
 class InteractionError(Exception):
+    """Avatar-to-avatar authentication failed or timed out."""
+
     pass
+
 
 def seen_before(user, value_hex, T):
     """Per-profile replay cache for MS5: rejects a value already accepted inside its window."""
-    cache = {}
-    if os.path.exists(REPLAY_FILE):
-        with open(REPLAY_FILE, 'r') as f:
-            cache = json.load(f)
     now = time.time()
-    mine = {k: until for k, until in cache.get(user, {}).items() if until > now}
-    if value_hex in mine:
-        return True
-    mine[value_hex] = float(T) + TS_WINDOW
-    cache[user] = mine
-    with open(REPLAY_FILE, 'w') as f:
-        json.dump(cache, f)
+    with storage.lock:
+        cache = storage.read_json(REPLAY_FILE)
+        mine = {k: until for k, until in cache.get(user, {}).items() if until > now}
+        if value_hex in mine:
+            return True
+        mine[value_hex] = float(T) + TS_WINDOW
+        cache[user] = mine
+        storage.write_json(REPLAY_FILE, cache)
     return False
+
 
 class Channel:
     """Client view of the scene, the public channel and the blockchain, all hosted by SS_j."""
@@ -326,7 +367,7 @@ class Channel:
         self.me = me
         # Only accept messages that arrive after we joined (server clock)
         self.since = fetch_params(server)["server_time"]
-        self.http = requests.Session()      # keep-alive: one connection instead of one per poll
+        self.http = requests.Session()  # keep-alive: one connection instead of one per poll
 
     def render(self, avatar_dict):
         self.http.put(f"{self.url}/api/scene/{self.me}", json=avatar_dict, timeout=5).raise_for_status()
@@ -345,15 +386,21 @@ class Channel:
         return capture_appearance(AvatarConfig.from_dict(resp.json()))
 
     def send(self, to, msg_type, body):
-        self.http.post(f"{self.url}/api/channel/send",
-                      json={"to": to, "from": self.me, "type": msg_type, "body": body}, timeout=5).raise_for_status()
+        self.http.post(
+            f"{self.url}/api/channel/send",
+            json={"to": to, "from": self.me, "type": msg_type, "body": body},
+            timeout=5,
+        ).raise_for_status()
 
     def recv(self, msg_type, expect_from=None, timeout=INTERACT_TIMEOUT):
         deadline = time.time() + timeout
         while time.time() < deadline:
             wait = max(0.0, min(3.0, deadline - time.time()))
-            resp = self.http.get(f"{self.url}/api/channel/recv", timeout=wait + 5,
-                                 params={"to": self.me, "type": msg_type, "since": self.since, "wait": wait})
+            resp = self.http.get(
+                f"{self.url}/api/channel/recv",
+                timeout=wait + 5,
+                params={"to": self.me, "type": msg_type, "since": self.since, "wait": wait},
+            )
             if resp.status_code == 200:
                 msg = resp.json()
                 if expect_from is None or msg["from"] == expect_from:
@@ -370,13 +417,16 @@ class Channel:
             raise InteractionError("HID not found on blockchain")
         return ECCurveSim.deserialize_public_key(resp.json()["PK"])
 
+
 def check_fresh(T, name):
     if abs(time.time() - float(T)) > TS_WINDOW:
         raise InteractionError(f"Timestamp {name} is not fresh")
 
+
 def split_commitment(plaintext):
     """DEC(D3/D4) = FI (32 bytes) || x3 (NONCE_LEN bytes)"""
-    return plaintext[:32], plaintext[32:32 + NONCE_LEN]
+    return plaintext[:32], plaintext[32 : 32 + NONCE_LEN]
+
 
 def interact_initiate(session, ch, avt_j):
     """Ui's side: steps 1, 4 and 6."""
@@ -388,22 +438,25 @@ def interact_initiate(session, ch, avt_j):
     Img_j = ch.capture(avt_j)
     ch.send(avt_j, "request", {"Img_j": Img_j.hex(), "HID_i": session["HID_i"], "avt_i": avt_i})
     T = str(time.time())
-    resp = requests.post(f"{ch.url}/api/interact/notify", json={
-        "avt_i": avt_i, "avt_j": avt_j, "T": T, "tag": h(SK_i, "notify", avt_i, avt_j, T).hex()}, timeout=5)
+    resp = requests.post(
+        f"{ch.url}/api/interact/notify",
+        json={"avt_i": avt_i, "avt_j": avt_j, "T": T, "tag": h(SK_i, "notify", avt_i, avt_j, T).hex()},
+        timeout=5,
+    )
     if resp.status_code != 200:
         raise InteractionError(f"SS_j refused notification: {resp.text.strip()}")
     D4 = bytes.fromhex(resp.json()["D4"])
 
     # Step 4: on {Img_i, HID_j, avt_j}, prove possession of our commitment
     reply = ch.recv("reply", expect_from=avt_j)["body"]
-    print(f"  [4] Received counterpart's capture of us; computing (D5, MS5)...")
-    PK_j = ch.lookup_pk(reply["HID_j"])            # network I/O, kept out of the timed section
+    print("  [4] Received counterpart's capture of us; computing (D5, MS5)...")
+    PK_j = ch.lookup_pk(reply["HID_j"])  # network I/O, kept out of the timed section
     t0 = time.perf_counter()
     FI_j, x3_i = split_commitment(sym_DEC(SK_i, D4))
-    FI_i_prime = h(bytes.fromhex(reply["Img_i"]), x3_i)       # FI'_i = h(Img_i || x3)
+    FI_i_prime = h(bytes.fromhex(reply["Img_i"]), x3_i)  # FI'_i = h(Img_i || x3)
     x6 = ECCurveSim.generate_private_key()
-    D5 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x6))   # D5 = x6 * P
-    D6 = ECCurveSim.derive_shared_secret(x6, PK_j)                     # D6 = x6 * PK_j
+    D5 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x6))  # D5 = x6 * P
+    D6 = ECCurveSim.derive_shared_secret(x6, PK_j)  # D6 = x6 * PK_j
     T4 = str(time.time())
     MS5 = h(avt_j, D6, FI_i_prime, T4)
     comp += time.perf_counter() - t0
@@ -411,18 +464,19 @@ def interact_initiate(session, ch, avt_j):
 
     # Step 6: verify Uj
     msg = ch.recv("auth2", expect_from=avt_j)["body"]
-    print(f"  [6] Received (D7, MS6, T5); verifying counterpart...")
+    print("  [6] Received (D7, MS6, T5); verifying counterpart...")
     t0 = time.perf_counter()
     check_fresh(msg["T5"], "T5")
     D7 = ECCurveSim.point_from_bytes(bytes.fromhex(msg["D7"]))
-    D8 = ECCurveSim.derive_shared_secret(sk_i, D7)                      # D8 = D7 * sk_i
+    D8 = ECCurveSim.derive_shared_secret(sk_i, D7)  # D8 = D7 * sk_i
     SK_ij = h(D6, D8)
     MS6_calc = h(avt_i, D8, SK_ij, FI_j, msg["T5"])
     comp += time.perf_counter() - t0
-    if MS6_calc != bytes.fromhex(msg["MS6"]):
+    if not hmac.compare_digest(MS6_calc, bytes.fromhex(msg["MS6"])):
         raise InteractionError("MS6 mismatch: counterpart is not the genuine registered avatar")
     print(f"      [OK] MS6 verified -- {avt_j} authenticated.")
     return SK_ij, comp
+
 
 def interact_respond(session, ch, request_msg=None):
     """Uj's side: steps 3 and 5. `request_msg` is the step-1 message if already received."""
@@ -447,23 +501,23 @@ def interact_respond(session, ch, request_msg=None):
 
     # Step 5: verify Ui, then answer
     msg = ch.recv("auth1", expect_from=avt_i)["body"]
-    print(f"  [5] Received (D5, MS5, T4); verifying initiator...")
+    print("  [5] Received (D5, MS5, T4); verifying initiator...")
     check_fresh(msg["T4"], "T4")
     if seen_before(avt_j, msg["MS5"], msg["T4"]):
         raise InteractionError("Replayed MS5 rejected")
-    PK_i = ch.lookup_pk(request_msg["HID_i"])      # I/O above is kept out of the timed section
+    PK_i = ch.lookup_pk(request_msg["HID_i"])  # I/O above is kept out of the timed section
     t0 = time.perf_counter()
     FI_i, x3_j = split_commitment(sym_DEC(SK_j, D3))
     D5 = ECCurveSim.point_from_bytes(bytes.fromhex(msg["D5"]))
-    D6 = ECCurveSim.derive_shared_secret(sk_j, D5)                      # D6 = D5 * sk_j
-    if h(avt_j, D6, FI_i, msg["T4"]) != bytes.fromhex(msg["MS5"]):
+    D6 = ECCurveSim.derive_shared_secret(sk_j, D5)  # D6 = D5 * sk_j
+    if not hmac.compare_digest(h(avt_j, D6, FI_i, msg["T4"]), bytes.fromhex(msg["MS5"])):
         raise InteractionError("MS5 mismatch: initiator is not the genuine registered avatar")
     print(f"      [OK] MS5 verified -- {avt_i} authenticated.")
 
-    FI_j_prime = h(bytes.fromhex(request_msg["Img_j"]), x3_j)          # FI'_j = h(Img_j || x3)
+    FI_j_prime = h(bytes.fromhex(request_msg["Img_j"]), x3_j)  # FI'_j = h(Img_j || x3)
     x7 = ECCurveSim.generate_private_key()
-    D7 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x7))   # D7 = x7 * P
-    D8 = ECCurveSim.derive_shared_secret(x7, PK_i)                     # D8 = x7 * PK_i
+    D7 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x7))  # D7 = x7 * P
+    D8 = ECCurveSim.derive_shared_secret(x7, PK_i)  # D8 = x7 * PK_i
     SK_ij = h(D6, D8)
     T5 = str(time.time())
     MS6 = h(avt_i, D8, SK_ij, FI_j_prime, T5)
@@ -471,13 +525,14 @@ def interact_respond(session, ch, request_msg=None):
     ch.send(avt_i, "auth2", {"D7": D7.hex(), "MS6": MS6.hex(), "T5": T5})
     return SK_ij, comp
 
+
 def run_interact_session(session, server, peer=None, ch=None, request_msg=None, keep_scene=False):
     """
     Phase IV-D for a session that is already logged in: initiate with `peer`, or
     respond (to `request_msg` if it was already received on `ch`).
     Returns {"SK_ij", "comp_ms", "peer"} or False.
     """
-    print(f"\n--- [PHASE 4: AVATAR AUTHENTICATION] ---")
+    print("\n--- [PHASE 4: AVATAR AUTHENTICATION] ---")
     own_channel = ch is None
     if own_channel:
         ch = Channel(server, session["avt_i"])
@@ -502,8 +557,9 @@ def run_interact_session(session, server, peer=None, ch=None, request_msg=None, 
     print(f"  - Established Avatar Session Key (SK_ij): {SK_ij.hex()[:16]}...")
     return {"SK_ij": SK_ij, "comp_ms": comp * 1000, "peer": peer}
 
+
 def run_interact(args):
-    """Logs in, joins the scene, then runs avatar authentication as initiator (--peer) or responder (--listen)."""
+    """Logs in, joins the scene, then authenticates as initiator (--peer) or responder (--listen)."""
     if bool(args.peer) == bool(args.listen):
         print("[ERROR] interact needs exactly one of --peer AVATAR or --listen")
         return False
@@ -512,28 +568,39 @@ def run_interact(args):
         return False
     return run_interact_session(session, args.server, peer=args.peer)
 
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Mobile Client (SD_i) simulator")
-    parser.add_argument('command', choices=['register', 'login', 'interact'])
-    parser.add_argument('server', help="Scenario Server address, as IP or IP:PORT")
-    parser.add_argument('--user', default='user_01',
-                        help="Local profile name in the client DB (not sent to the server)")
-    parser.add_argument('--id', default='user_01_avatar', help="Identity ID_i")
-    parser.add_argument('--pw', default='SecretPass123', help="Password PW_i")
-    parser.add_argument('--avatar', default='Avatar_ID_1001', help="Avatar identity avt_i")
-    parser.add_argument('--avatar-seed', type=int, default=None,
-                        help="Avatar design seed at registration (default: derived from --avatar)")
-    parser.add_argument('--bio-seed', type=int, default=None,
-                        help="Simulated face identity (register: default 42; login: default = enrolled face)")
-    parser.add_argument('--peer', help="interact: avatar to authenticate with (initiator)")
-    parser.add_argument('--listen', action='store_true', help="interact: wait for a request (responder)")
+    parser.add_argument("command", choices=["register", "login", "interact"])
+    parser.add_argument("server", help="Scenario Server address, as IP or IP:PORT")
+    parser.add_argument(
+        "--user", default="user_01", help="Local profile name in the client DB (not sent to the server)"
+    )
+    parser.add_argument("--id", default="user_01_avatar", help="Identity ID_i")
+    parser.add_argument("--pw", default="SecretPass123", help="Password PW_i")
+    parser.add_argument("--avatar", default="Avatar_ID_1001", help="Avatar identity avt_i")
+    parser.add_argument(
+        "--avatar-seed",
+        type=int,
+        default=None,
+        help="Avatar design seed at registration (default: derived from --avatar)",
+    )
+    parser.add_argument(
+        "--bio-seed",
+        type=int,
+        default=None,
+        help="Simulated face identity (register: default 42; login: default = enrolled face)",
+    )
+    parser.add_argument("--peer", help="interact: avatar to authenticate with (initiator)")
+    parser.add_argument("--listen", action="store_true", help="interact: wait for a request (responder)")
     args = parser.parse_args(argv)
-    if args.command == 'register' and args.bio_seed is None:
+    if args.command == "register" and args.bio_seed is None:
         args.bio_seed = 42
     return args
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     args = parse_args(sys.argv[1:])
-    handlers = {'register': run_register, 'login': run_login, 'interact': run_interact}
+    handlers = {"register": run_register, "login": run_login, "interact": run_interact}
     ok = handlers[args.command](args)
     sys.exit(0 if ok else 1)
