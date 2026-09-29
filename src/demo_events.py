@@ -32,12 +32,18 @@ _last_pair = {}               # avt -> peer avt from the latest interaction noti
 _present = set()              # avatars currently rendered in the scene
 _forged = set()               # avatars an attacker replaced with a deepfake
 
-# Message type on the public channel -> (step title, fields as in the paper's Fig. 4)
+# Message type on the public channel ->
+#   (paper title, fields as in Fig. 4, plain title, plain explanation)
+# Plain texts may use {frm} and {to} for the sender and receiver names.
 CHANNEL_MESSAGES = {
-    "request": ("1 · Interaction request", ["Img_j", "HID_i", "avt_i"]),
-    "reply":   ("3 · Counterpart's capture", ["Img_i", "HID_j", "avt_j"]),
-    "auth1":   ("4 · Prove first image", ["D5", "MS5", "T4"]),
-    "auth2":   ("5 · Prove first image", ["D7", "MS6", "T5"]),
+    "request": ("1 · Interaction request", ["Img_j", "HID_i", "avt_i"],
+                "1 · \"Let's verify each other\"", "{frm} takes a snapshot of how {to} looks and sends it"),
+    "reply":   ("3 · Counterpart's capture", ["Img_i", "HID_j", "avt_j"],
+                "3 · \"This is how you look to me\"", "{frm} snapshots {to} and sends it back"),
+    "auth1":   ("4 · Prove first image", ["D5", "MS5", "T4"],
+                "4 · {frm}'s proof", "\"my look matches my registered avatar\" + half of a new shared key"),
+    "auth2":   ("5 · Prove first image", ["D7", "MS6", "T5"],
+                "5 · {frm}'s proof", "\"my look matches too\" + the other half of the shared key"),
 }
 
 
@@ -115,7 +121,8 @@ def install(app, load_db, find_record_by_avatar):
             avt = body.get("avt") or profile
             if report.get("type") == "local_refusal":
                 emit("note", "IV-C", frm=avt, title="Refused on the device", ok=False,
-                     note=report.get("reason"), detail="Nothing was sent to the server")
+                     note=report.get("reason"), detail="Nothing was sent to the server",
+                     plain="Stopped on the device", explain="wrong password or face — nothing was sent")
             elif report.get("type") == "interaction":
                 emit("outcome", "IV-D", frm=avt, to=report.get("peer"), ok=bool(report.get("ok")),
                      title="Avatar authentication " + ("succeeded" if report.get("ok") else "failed"),
@@ -130,43 +137,57 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
         actor = _actor(avt)
         if not ok:
             emit("msg", "IV-B", actor, SS, "Registration request", ["HID_i", "PK_i", "avt_i"],
-                 ok=False, note=_error_of(resp))
+                 ok=False, note=_error_of(resp), plain="Sign-up request")
             return
         emit("msg", "IV-B", avt, SS, "Registration request", ["HID_i", "PK_i", "avt_i", "avatar"],
-             note="secure channel")
+             note="secure channel",
+             plain="Sign-up request", explain="a pseudonym, a public key and the avatar")
         emit("note", "IV-B", SS, title="First image anchored",
-             note="Img_i captured · FI_i = h(Img_i ‖ x3) kept on SS_j only")
-        emit("msg", "IV-B", SS, LEDGER, "Anchor pseudo-identity", ["HID_i", "PK_i"])
-        emit("msg", "IV-B", SS, avt, "K = ENC_PK_i(RID_i, D1)", ["K"])
+             note="Img_i captured · FI_i = h(Img_i ‖ x3) kept on SS_j only",
+             plain="Avatar's look locked in", explain="the server keeps a secret fingerprint of how the avatar looks")
+        emit("msg", "IV-B", SS, LEDGER, "Anchor pseudo-identity", ["HID_i", "PK_i"],
+             plain="Record on the blockchain", explain="only a pseudonym and a public key — nothing personal")
+        emit("msg", "IV-B", SS, avt, "K = ENC_PK_i(RID_i, D1)", ["K"],
+             plain="Sealed login secrets", explain="encrypted so only this device can open them")
 
     elif path == "/api/login" and method == "POST":
         if not ok:
             emit("msg", "IV-C", _actor("Unknown"), SS, "MSG1", ["MS1", "MS2", "T1"],
-                 ok=False, note=_error_of(resp))
+                 ok=False, note=_error_of(resp), plain="Login proof")
             return
         avt = getattr(g, "demo_avt", "?")
-        emit("msg", "IV-C", avt, SS, "MSG1", ["MS1", "MS2", "T1"], note="no identifier on the wire")
-        emit("note", "IV-C", SS, title="MS2 verified", note=f"identified {avt} · SK_Ui-SSj derived")
-        emit("msg", "IV-C", SS, avt, "MSG2", ["MS3", "MS4", "T2"], note="user checks MS4 → mutual auth")
+        emit("msg", "IV-C", avt, SS, "MSG1", ["MS1", "MS2", "T1"], note="no identifier on the wire",
+             plain="Login proof", explain="proves the password and face were right — no username inside")
+        emit("note", "IV-C", SS, title="MS2 verified", note=f"identified {avt} · SK_Ui-SSj derived",
+             plain=f"Server recognises {avt}", explain="and works out a fresh session key")
+        emit("msg", "IV-C", SS, avt, "MSG2", ["MS3", "MS4", "T2"], note="user checks MS4 → mutual auth",
+             plain="Server's proof back", explain="the device checks it, so both sides now trust each other")
 
     elif path == "/api/interact/notify" and method == "POST":
         avt_i, avt_j = body.get("avt_i", "?"), body.get("avt_j", "?")
         if not ok:
             emit("msg", "IV-D", _actor(avt_i), SS, "2 · Notify", ["avt_i", "avt_j", "tag"],
-                 ok=False, note=_error_of(resp))
+                 ok=False, note=_error_of(resp), plain="Ask for avatar fingerprints")
             return
         with _lock:
             _last_pair[avt_i], _last_pair[avt_j] = avt_j, avt_i
-        emit("msg", "IV-D", avt_i, SS, "2 · Notify", ["avt_i", "avt_j", "T", "tag"])
-        emit("msg", "IV-D", SS, avt_j, "D3 = ENC(FI_i ‖ x3)", ["D3"], note=f"{avt_i}'s commitment, sealed for {avt_j}")
-        emit("msg", "IV-D", SS, avt_i, "D4 = ENC(FI_j ‖ x3)", ["D4"], note=f"{avt_j}'s commitment, sealed for {avt_i}")
+        emit("msg", "IV-D", avt_i, SS, "2 · Notify", ["avt_i", "avt_j", "T", "tag"],
+             plain="2 · Tell the server", explain=f"{avt_i} wants to verify {avt_j}")
+        emit("msg", "IV-D", SS, avt_j, "D3 = ENC(FI_i ‖ x3)", ["D3"], note=f"{avt_i}'s commitment, sealed for {avt_j}",
+             plain=f"{avt_i}'s registered look", explain=f"sealed so only {avt_j} can open it")
+        emit("msg", "IV-D", SS, avt_i, "D4 = ENC(FI_j ‖ x3)", ["D4"], note=f"{avt_j}'s commitment, sealed for {avt_i}",
+             plain=f"{avt_j}'s registered look", explain=f"sealed so only {avt_i} can open it")
 
     elif path == "/api/channel/send" and method == "POST" and ok:
-        title, fields = CHANNEL_MESSAGES.get(body.get("type"), (body.get("type", "?"), []))
+        title, fields, plain, explain = CHANNEL_MESSAGES.get(
+            body.get("type"), (body.get("type", "?"), [], body.get("type", "?"), ""))
         actor = request.headers.get("X-Demo-Actor")
-        frm = actor or body.get("from", "?")
-        emit("msg", "IV-D", frm, body.get("to", "?"), title, fields, via="public channel",
-             note=f"posing as {body.get('from')}" if actor else None)
+        frm, to = actor or body.get("from", "?"), body.get("to", "?")
+        names = {"frm": body.get("from", "?"), "to": to}
+        emit("msg", "IV-D", frm, to, title, fields, via="public channel",
+             note=f"posing as {body.get('from')}" if actor else None,
+             plain=plain.format(**names),
+             explain=f"pretending to be {body.get('from')}" if actor else explain.format(**names))
 
     elif path.startswith("/api/blockchain/") and method == "GET" and ok:
         HID = path.rsplit("/", 1)[-1]
@@ -174,7 +195,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
         owner = record["avt_i"] if record else "?"
         with _lock:
             requester = _last_pair.get(owner)
-        emit("msg", "IV-D", LEDGER, requester, f"PK of {owner}", ["PK"], note="looked up by HID")
+        emit("msg", "IV-D", LEDGER, requester, f"PK of {owner}", ["PK"], note="looked up by HID",
+             plain=f"{owner}'s public key", explain="looked up on the blockchain")
 
     elif path.startswith("/api/scene/") and method in ("PUT", "DELETE") and ok:
         avt = path.rsplit("/", 1)[-1]

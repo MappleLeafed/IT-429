@@ -112,7 +112,14 @@ def main():
         server_addr += f":{args.port}"
 
     if args.fresh and os.path.isdir(args.data_dir):
-        shutil.rmtree(args.data_dir, ignore_errors=True)
+        for name in os.listdir(args.data_dir):
+            if name == '.gitkeep':          # tracked placeholder that keeps data/ in the repo
+                continue
+            path = os.path.join(args.data_dir, name)
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
     os.makedirs(args.data_dir, exist_ok=True)
 
     ports = ([args.port] if run_server else []) + \

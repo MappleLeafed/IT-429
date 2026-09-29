@@ -87,57 +87,58 @@
 <header>
   <div class="top">
     <div class="me" id="meic"><b>{{ profile[0]|upper }}</b></div>
-    <div><h1>{{ profile|capitalize }}'s device <span style="color:var(--ink2);font-weight:500">· SD<sub>i</sub></span></h1>
+    <div><h1>{{ profile|capitalize }}'s device</h1>
       <div class="sub"><span class="dot" id="netdot"></span><span id="netmsg">checking…</span></div></div>
     <span class="badge" id="hdrbadge">not registered</span>
   </div>
-  <div class="stepper"><div class="st" id="st1">① Register</div><div class="st" id="st2">② Log in</div><div class="st" id="st3">③ Authenticate</div></div>
+  <div class="stepper"><div class="st" id="st1">① Sign up</div><div class="st" id="st2">② Log in</div><div class="st" id="st3">③ Authenticate</div></div>
 </header>
 
 <section class="card" id="c-register" hidden>
-  <h2><span>Phase IV-B</span> · Registration</h2>
+  <h2><span>Step 1</span> · Sign up</h2>
   <div class="av">
     <div class="avatar"><img id="reg-preview" alt="avatar preview"></div>
     <div style="min-width:0;flex:1">
-      <label for="r-avatar">Avatar name <code>avt_i</code></label>
+      <label for="r-avatar">Avatar name</label>
       <input id="r-avatar" autocomplete="off">
-      <label for="r-seed">Avatar design</label>
+      <label for="r-seed">Avatar look <span style="color:var(--muted)">(Shuffle for a new one)</span></label>
       <div class="row"><input id="r-seed" type="number" inputmode="numeric">
         <button class="ghost" style="margin-top:0;flex:0 0 auto;width:auto;padding:10px 14px" id="r-shuffle">Shuffle</button></div>
     </div>
   </div>
-  <label for="r-id">Identity <code>ID_i</code></label><input id="r-id" autocomplete="off">
-  <label for="r-pw">Password <code>PW_i</code></label><input id="r-pw" autocomplete="off">
-  <label for="r-bio">Face <code>BIO_i</code> (simulated camera, seed)</label><input id="r-bio" type="number" inputmode="numeric">
-  <div class="hint">Values are prefilled for a quick demo. The password, face and keys stay on this device.</div>
+  <label for="r-id">Username</label><input id="r-id" autocomplete="off">
+  <label for="r-pw">Password</label><input id="r-pw" autocomplete="off">
+  <label for="r-bio">Face scan <span style="color:var(--muted)">(simulated camera — a number stands for your face)</span></label><input id="r-bio" type="number" inputmode="numeric">
+  <div class="hint">Everything is prefilled for the demo. Your password, face scan and keys never leave this device.</div>
   <button id="r-go">Register with the scenario server</button>
 </section>
 
 <section class="card" id="c-login" hidden>
-  <h2><span>Phase IV-C</span> · Login &amp; mutual authentication</h2>
+  <h2><span>Step 2</span> · Log in</h2>
   <div class="av">
     <div class="avatar"><img id="login-avatar" alt="your avatar"></div>
     <dl class="kv" id="login-stored"></dl>
   </div>
-  <label for="l-id">Identity <code>ID_i</code></label><input id="l-id" autocomplete="off">
-  <label for="l-pw">Password <code>PW_i</code></label><input id="l-pw" autocomplete="off">
-  <label for="l-bio">Face seed <span style="color:var(--muted)">(blank = your enrolled face)</span></label>
+  <label for="l-id">Username</label><input id="l-id" autocomplete="off">
+  <label for="l-pw">Password</label><input id="l-pw" autocomplete="off">
+  <label for="l-bio">Face scan <span style="color:var(--muted)">(leave blank = your own face; type another number = someone else)</span></label>
   <input id="l-bio" type="number" inputmode="numeric" placeholder="your face">
-  <div class="hint">Try a wrong password or another face seed: the device refuses before anything reaches the network.</div>
+  <div class="hint">Try a wrong password or someone else's face: this device refuses it before anything is sent.</div>
   <button id="l-go">Log in</button>
 </section>
 
 <section class="card" id="c-scene" hidden>
-  <h2><span>Phase IV-D</span> · Avatar-to-avatar authentication</h2>
+  <h2><span>Step 3</span> · Verify another avatar</h2>
   <div class="status" id="istatus"></div>
   <div class="scene" id="scene-list"></div>
-  <div class="hint">You are in the scene and answer requests automatically. Tap <b>Authenticate</b> to verify another avatar.</div>
+  <div class="hint">You're in the metaverse scene and answer other avatars automatically. Tap <b>Authenticate</b> to check that another avatar is who it claims to be.</div>
   <button class="ghost" id="s-logout">Log out</button>
 </section>
 
 <section class="card">
-  <h2>Protocol trace · computed on this device</h2>
-  <div id="log"><div class="empty">Nothing yet.</div></div>
+  <details><summary style="cursor:pointer;color:var(--ink2);font-size:12px;text-transform:uppercase;letter-spacing:.09em;font-weight:700">
+    Technical log · every calculation done on this device</summary>
+  <div id="log" style="margin-top:10px"><div class="empty">Nothing yet.</div></div></details>
 </section>
 </div>
 
@@ -158,6 +159,21 @@ function overlay(kind, icon, title, sub, fp, ms){
 }
 $('#ovl').onclick = () => $('#ovl').classList.remove('show');
 
+const REASONS = [
+  [/Timestamp expired|not fresh/i, 'the message was too old'],
+  [/Integrity Check/i, 'Wrong password or face'],
+  [/Fuzzy Extractor/i, "Face scan didn't match"],
+  [/MS[56] mismatch/i, "that avatar doesn't match the look it registered with"],
+  [/Timed out/i, 'the other avatar did not answer'],
+  [/already registered/i, 'that avatar name is already taken'],
+  [/not visible in the scene/i, 'that avatar is not in the scene'],
+];
+function plainReason(t){
+  t = String(t || 'failed').replace('Avatar authentication failed: ', '');
+  for (const [re, txt] of REASONS) if (re.test(t)) return txt;
+  return t;
+}
+
 function renderLog(events){
   const box = $('#log');
   if (!events || !events.length){ box.innerHTML = '<div class="empty">Nothing yet.</div>'; return; }
@@ -166,10 +182,13 @@ function renderLog(events){
 }
 async function refreshLog(){ try { renderLog(await (await fetch('/api/trace')).json()); } catch (e){} }
 
+const STORED_NAMES = {HID_i: 'Pseudonym', sigma_i: 'Face helper data', avt_i: 'Avatar',
+  HRID_i: 'Locked server ID', HD1: 'Locked login secret', UG_i: 'Password check'};
 function storedList(stored){
   if (!stored) return '';
-  return ['HID_i', 'sigma_i', 'avt_i', 'HRID_i', 'HD1', 'UG_i']
-    .map(k => `<dt>${k}</dt><dd>${esc(k === 'avt_i' ? stored[k] : shortHex(stored[k], 8))}</dd>`).join('');
+  return '<dt style="grid-column:1/-1;color:var(--ink);font-family:ui-sans-serif,system-ui;margin-bottom:2px">Kept on this device (locked with your password + face)</dt>' +
+    ['HID_i', 'sigma_i', 'avt_i', 'HRID_i', 'HD1', 'UG_i']
+    .map(k => `<dt title="${k}">${STORED_NAMES[k]}</dt><dd>${esc(k === 'avt_i' ? stored[k] : shortHex(stored[k], 6))}</dd>`).join('');
 }
 
 function prefill(d){
@@ -185,9 +204,9 @@ function statusLine(it, s){
   if (it && it.status === 'running')
     return ['run', `<span class="spin"></span>${it.role === 'listen' ? 'Answering ' + esc(it.peer || 'a request') + '…' : 'Authenticating ' + esc(it.peer) + '…'}`];
   if (it && it.status === 'success')
-    return ['ok', `✔ Mutually authenticated with ${esc(it.peer || '?')} · SK<sub>ij</sub> fp <code>${esc(it.fp)}</code> · ${it.comp_ms} ms`];
+    return ['ok', `✔ You and ${esc(it.peer || '?')} verified each other and share a secret key <code>${esc(it.fp)}</code>`];
   if (it && it.status === 'failed')
-    return ['bad', `✖ ${esc((it.error || 'failed').replace('Avatar authentication failed: ', ''))}`];
+    return ['bad', `✖ ${esc(plainReason(it.error))}`];
   return ['', s.listening ? '● In the scene — waiting for requests, or pick someone below' : 'Not in the scene'];
 }
 
@@ -218,9 +237,9 @@ function paint(s){
   if (lastOutcome === null) lastOutcome = key;          // first paint: don't replay old results
   else if (key > lastOutcome){
     lastOutcome = key;
-    if (it.status === 'success') overlay('gold', '🔑', 'Mutual authentication',
-      `${it.peer} proved its first image, and so did you. A fresh session key SK_ij is now shared.`, 'SK_ij fingerprint ' + esc(it.fp), 5000);
-    else overlay('bad', '⛔', 'Impersonation detected', (it.error || '').replace('Avatar authentication failed: ', ''), null, 7000);
+    if (it.status === 'success') overlay('gold', '🔑', 'Verified each other',
+      `${it.peer} proved it looks exactly like it did when it registered — and so did you. You now share a secret key.`, 'key fingerprint ' + esc(it.fp), 5000);
+    else overlay('bad', '⛔', 'Impersonation detected', plainReason(it.error), null, 7000);
     refreshLog();
   }
 }
@@ -269,8 +288,8 @@ $('#r-go').onclick = async () => {
     avatar: $('#r-avatar').value.trim(), avatar_seed: $('#r-seed').value, bio_seed: $('#r-bio').value || 42});
   btn.disabled = false; btn.textContent = 'Register with the scenario server';
   renderLog(data.trace);
-  if (data.ok) overlay('good', '✔', 'Registered', 'The server captured your avatar and anchored its first-image commitment FI = h(Img ‖ x3).');
-  else overlay('bad', '✖', 'Registration refused', data.error || (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop());
+  if (data.ok) overlay('good', '✔', 'Signed up', 'The server took a snapshot of your avatar and locked away a secret fingerprint of it.');
+  else overlay('bad', '✖', 'Sign-up refused', plainReason(data.error || (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop()));
   getState();
 };
 $('#l-go').onclick = async () => {
@@ -279,9 +298,9 @@ $('#l-go').onclick = async () => {
   btn.disabled = false; btn.textContent = 'Log in';
   renderLog(data.trace);
   const err = (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop() || '';
-  if (data.ok) overlay('good', '✔', 'Logged in', 'You and the server authenticated each other and share a fresh session key. You are now in the scene.');
-  else if (/Integrity|Fuzzy/.test(err)) overlay('bad', '🛡', 'Refused on this device', err + ' Nothing was sent to the server.');
-  else overlay('bad', '✖', 'Login failed', err);
+  if (data.ok) overlay('good', '✔', 'Logged in', 'You and the server checked each other and agreed on a secret session key. Your avatar is now in the scene.');
+  else if (/Integrity|Fuzzy/.test(err)) overlay('bad', '🛡', 'Stopped on this device', plainReason(err) + ' — nothing was sent to the server.');
+  else overlay('bad', '✖', 'Login failed', plainReason(err));
   $('#l-pw').value = STATE && STATE.defaults ? STATE.defaults.pw : ''; $('#l-bio').value = '';
   getState();
 };

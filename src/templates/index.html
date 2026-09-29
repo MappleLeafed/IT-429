@@ -167,7 +167,7 @@
   .tabs button.on{color:var(--ink);border-color:var(--c)}
   .tbl{padding:10px 16px 14px;font:11px var(--mono);max-height:230px;overflow:auto}
   .tbl table{width:100%;border-collapse:collapse}
-  .tbl th{text-align:left;color:var(--ink2);font-weight:600;padding:3px 6px 3px 0;border-bottom:1px solid var(--line)}
+  .tbl th{text-align:left;color:var(--ink2);font-weight:600;padding:3px 6px 3px 0;border-bottom:1px solid var(--line);vertical-align:bottom;font-family:ui-sans-serif,system-ui}
   .tbl td{padding:4px 6px 4px 0;border-bottom:1px solid rgba(34,44,64,.6);white-space:nowrap}
   .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
   .chips code{font-size:10.5px;padding:1px 7px;border-radius:5px}
@@ -213,10 +213,11 @@
   <div class="brand">
     <div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M12 3l7 3v6c0 4.2-3 7.6-7 9-4-1.4-7-4.8-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
     <div><h1>Avatar Authentication via First-Image Commitments</h1>
-      <div class="sub">Live console · scenario server <span id="sid" class="mono">SS<sub>j</sub></span></div></div>
+      <div class="sub"><span data-plain="Live view of the metaverse server" data-paper="Live console · scenario server">Live view of the metaverse server</span> <span id="sid" class="mono"></span></div></div>
   </div>
   <div class="steps" id="steps"></div>
   <div class="conn"><span class="dot" id="dot"></span><span id="stat">connecting…</span></div>
+  <button class="hbtn" id="btnNotation" title="Switch between plain English and the paper's variable names">Paper notation</button>
   <button class="hbtn" id="btnPresent">▶ Presenter</button>
   <button class="hbtn" id="btnClear" title="Clear the flow diagram">Clear</button>
 </header>
@@ -247,22 +248,22 @@
     </section>
 
     <section class="panel" id="pAttack">
-      <div class="ptitle">Attacker toolkit · Section V</div>
+      <div class="ptitle">Attacker toolkit</div>
       <div class="atk">
-        <button class="ab" data-atk="tamper"><b>Forged login</b><span>MS1/MS2 without any secrets</span></button>
-        <button class="ab" data-atk="stale"><b>Stale timestamp</b><span>T1 outside the ΔT window</span></button>
-        <button class="ab" data-atk="clone"><b>Clone registration</b><span>Sybil: reuse an avatar name</span></button>
-        <button class="ab" data-atk="notify"><b>Forged notify</b><span>Harvest D3/D4 without SK</span></button>
-        <div class="wide"><button class="ab" data-atk="replay"><b>Replay a login</b><span>resend recorded MSG1</span></button>
+        <button class="ab" data-atk="tamper"><b>Forged login</b><span data-plain="a made-up login, no password" data-paper="MS1/MS2 without any secrets">a made-up login, no password</span></button>
+        <button class="ab" data-atk="stale"><b>Stale timestamp</b><span data-plain="an old login sent too late" data-paper="T1 outside the ΔT window">an old login sent too late</span></button>
+        <button class="ab" data-atk="clone"><b>Clone registration</b><span data-plain="sign up a second, fake copy" data-paper="Sybil: reuse an avatar name">sign up a second, fake copy</span></button>
+        <button class="ab" data-atk="notify"><b>Forged notify</b><span data-plain="grab fingerprints without login" data-paper="Harvest D3/D4 without SK">grab fingerprints without login</span></button>
+        <div class="wide"><button class="ab" data-atk="replay"><b>Replay a login</b><span data-plain="resend a recorded login" data-paper="resend recorded MSG1">resend a recorded login</span></button>
           <select id="rpdev" title="whose login to replay"></select></div>
-        <div class="wide"><button class="ab" data-atk="deepfake"><b>Deepfake an avatar</b><span>GAN reconstruction in the scene</span></button>
+        <div class="wide"><button class="ab" data-atk="deepfake"><b>Deepfake an avatar</b><span data-plain="swap in a look-alike" data-paper="GAN reconstruction in the scene">swap in a look-alike</span></button>
           <div style="display:flex;flex-direction:column;gap:6px"><select id="dfavt"></select>
-            <select id="dferr"><option value="0.01">1% error</option><option value="0.001">0.1% error</option><option value="0">perfect clone</option></select></div></div>
+            <select id="dferr"><option value="0.01">close copy (1% off)</option><option value="0.001">very close (0.1% off)</option><option value="0">pixel-perfect copy</option></select></div></div>
       </div>
     </section>
 
     <section class="panel" id="pStore">
-      <div class="tabs"><button data-tab="db" class="on">What SS<sub>j</sub> stores</button><button data-tab="chain">Blockchain</button></div>
+      <div class="tabs"><button data-tab="db" class="on">What the server stores</button><button data-tab="chain">Blockchain</button></div>
       <div class="tbl" id="tDb"></div>
       <div class="tbl" id="tChain" hidden></div>
     </section>
@@ -277,11 +278,42 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
 const PH = {
-  'IV-B': {name:'Registration', fig:'Fig. 2', col:'var(--b)'},
-  'IV-C': {name:'Login & mutual authentication', fig:'Fig. 3', col:'var(--c)'},
-  'IV-D': {name:'Avatar-to-avatar authentication', fig:'Fig. 4', col:'var(--d)'},
-  'V':    {name:'Attacks from the threat model', fig:'Sec. V', col:'var(--v)'},
+  'IV-B': {name:'Registration', plain:'Sign up', fig:'Fig. 2', col:'var(--b)'},
+  'IV-C': {name:'Login & mutual authentication', plain:'Log in', fig:'Fig. 3', col:'var(--c)'},
+  'IV-D': {name:'Avatar-to-avatar authentication', plain:'Avatars verify each other', fig:'Fig. 4', col:'var(--d)'},
+  'V':    {name:'Attacks from the threat model', plain:'Attacks', fig:'Sec. V', col:'var(--v)'},
 };
+
+/* ---------- plain English vs the paper's notation ---------- */
+let paper = false;
+try { paper = localStorage.getItem('notation') === 'paper'; } catch (e) {}
+const REASONS = [
+  [/Timestamp expired|not fresh/i, 'message too old'],
+  [/Replayed/i, 'this login was already used (replay caught)'],
+  [/Notification authentication failed/i, 'not logged in, so refused'],
+  [/^Authentication failed/i, "the login proof doesn't check out"],
+  [/already registered/i, 'that avatar is already registered'],
+  [/already anchored/i, 'that identity is already on the blockchain'],
+  [/Integrity Check/i, 'wrong password or face'],
+  [/Fuzzy Extractor/i, "face scan didn't match"],
+  [/MS[56] mismatch/i, "doesn't match its registered look"],
+  [/Timed out/i, 'the other avatar did not answer'],
+  [/not visible in the scene/i, 'that avatar is not in the scene'],
+];
+function plainReason(t){
+  t = String(t || '').replace('Avatar authentication failed: ', '');
+  if (paper) return t;
+  for (const [re, txt] of REASONS) if (re.test(t)) return txt;
+  return t;
+}
+const T = ev => paper ? ev.title : (ev.plain || ev.title);                         // arrow / pill title
+const N = ev => paper ? ev.note : (ev.ok ? (ev.explain || '') : plainReason(ev.note));  // line under it
+const GLOSS = {
+  avt_i: 'Avatar name', RID_i: 'Server-side ID', D1: 'Login secret', FI_i: 'Avatar fingerprint', x3: 'Secret salt',
+  HID_i: 'Pseudonym', PK_i: 'Public key', ID_i: 'Username', PW_i: 'Password', BIO_i: 'Face scan',
+  r_i: 'Biometric key', sigma_i: 'Face helper data', sk_i: 'Private key', SK_ij: 'Avatars\' shared key',
+};
+const G = f => paper ? f : (GLOSS[f] || f);
 const ICON = {
   SS: '<svg viewBox="0 0 24 24" fill="none" stroke="#4c8dff" stroke-width="1.8"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><circle cx="8" cy="6.5" r="1" fill="#4c8dff"/><circle cx="8" cy="17.5" r="1" fill="#4c8dff"/></svg>',
   Ledger: '<svg viewBox="0 0 24 24" fill="none" stroke="#2ec4b6" stroke-width="1.8"><rect x="2.5" y="8" width="7" height="8" rx="2"/><rect x="14.5" y="8" width="7" height="8" rx="2"/><path d="M9.5 12h5"/></svg>',
@@ -313,10 +345,12 @@ function renderLanes(){
   box.style.gridTemplateColumns = `repeat(${lanes.length}, 1fr)`;
   box.innerHTML = lanes.map(id => {
     const special = ICON[id];
-    const role = id === 'SS' ? 'scenario server' : id === 'Ledger' ? 'blockchain' : id === 'Attacker' ? 'Dolev-Yao adversary' : 'user device SD';
+    const role = paper
+      ? (id === 'SS' ? 'scenario server' : id === 'Ledger' ? 'blockchain' : id === 'Attacker' ? 'Dolev-Yao adversary' : 'user device SD')
+      : (id === 'SS' ? 'metaverse server' : id === 'Ledger' ? 'public record' : id === 'Attacker' ? 'controls the network' : 'user\'s device');
     const ic = special || `<img src="/api/avatar.svg?avt=${encodeURIComponent(id)}&label=&uid=l${esc(id)}&_=${Date.now()}" onerror="this.replaceWith(Object.assign(document.createElement('b'),{textContent:'${esc(id[3]||id[0])}'}))">`;
     return `<div class="lanehd" data-lane="${esc(id)}" style="--lc:${laneColor(id)}"><div class="ic">${ic}</div>
-      <div class="nm">${esc(id === 'SS' ? 'SSj' : id)}</div><div class="rl">${role}</div></div>`;
+      <div class="nm">${esc(id === 'SS' ? (paper ? 'SSj' : 'Server') : id === 'Ledger' ? (paper ? 'Ledger' : 'Blockchain') : id)}</div><div class="rl">${role}</div></div>`;
   }).join('');
   const bg = lanes.map((_, i) => {
     const x = (i + 0.5) / lanes.length * 100;
@@ -352,10 +386,11 @@ function rowFor(ev){
     if (a == null || b == null) return null;
     const lo = Math.min(a, b), w = Math.abs(b - a), rtl = b < a;
     const ac = ev.ok ? (who === 'Attacker' ? 'var(--v)' : col) : 'var(--bad)';
-    const fields = (ev.fields || []).map(f => `<span class="f">${esc(f)}</span>`).join('');
-    const note = ev.note ? `<div class="nt ${ev.ok ? '' : 'bad'}" style="left:${lo + w / 2}%">${ev.ok ? '' : '✖ '}${esc(ev.note)}</div>` : '';
+    const fields = paper ? (ev.fields || []).map(f => `<span class="f">${esc(f)}</span>`).join('') : '';
+    const nt = N(ev);
+    const note = nt ? `<div class="nt ${ev.ok ? '' : 'bad'}" style="left:${lo + w / 2}%">${ev.ok ? '' : '✖ '}${esc(nt)}</div>` : '';
     return `<div class="row msg" style="--ac:${ac}">
-      <div class="lbl" style="left:${lo}%;width:${w}%"><b>${esc(ev.title)}</b>${fields}</div>
+      <div class="lbl" style="left:${lo}%;width:${w}%"><b>${esc(T(ev))}</b>${fields}</div>
       <div class="arrow ${rtl ? 'rtl' : ''} ${ev.via ? 'dash' : ''}" style="left:${lo}%;width:${w}%">
         <div class="ln"></div><div class="hd"></div><div class="pk"></div>${ev.ok ? '' : '<div class="x">✖</div>'}</div>${note}</div>`;
   }
@@ -366,7 +401,7 @@ function rowFor(ev){
     const ac = ev.kind === 'attack' ? 'var(--v)' : (ev.ok ? col : 'var(--bad)');
     const icon = ev.kind === 'attack' ? '⚔ ' : (ev.ok ? '' : '✖ ');
     return `<div class="row note" style="--ac:${ac}"><div class="pill ${bad && ev.kind !== 'attack' ? 'bad' : ''}" style="${place(x)}">
-      <b>${icon}${esc(ev.title)}</b>${ev.note ? `<small>${esc(ev.note)}</small>` : ''}</div></div>`;
+      <b>${icon}${esc(T(ev))}</b>${N(ev) ? `<small>${esc(N(ev))}</small>` : ''}</div></div>`;
   }
   if (ev.kind === 'scene'){
     const x = laneX(ev.from); if (x == null) return null;
@@ -377,27 +412,30 @@ function rowFor(ev){
     if (a == null || b == null) return null;
     const lo = Math.min(a, b), w = Math.max(Math.abs(b - a), 12);
     if (ev.ok) return `<div class="row big" data-fp="${esc(ev.fp)}"><div class="keybar" style="left:${lo + w / 2}%;min-width:${w}%">
-      ✔ ${esc(ev.from)} verified ${esc(ev.to)}<code>SK_ij fp ${esc((ev.fp || '').slice(0, 8))}…</code></div></div>`;
+      ✔ ${esc(ev.from)} ${paper ? 'verified' : 'trusts'} ${esc(ev.to)}<code>${paper ? 'SK_ij fp' : 'key fingerprint'} ${esc((ev.fp || '').slice(0, 8))}…</code></div></div>`;
     return `<div class="row big"><div class="keybar bad" style="left:${lo + w / 2}%;min-width:${w}%">
-      ✖ ${esc(ev.from)} rejected ${esc(ev.to)}<code>${esc((ev.note || '').replace('Avatar authentication failed: ', ''))}</code></div></div>`;
+      ✖ ${esc(ev.from)} rejected ${esc(ev.to)}<code>${esc(plainReason(ev.note))}</code></div></div>`;
   }
   return null;
 }
 function bandFor(phase){
   const p = PH[phase]; if (!p) return '';
-  return `<div class="row band" style="--phc:${p.col}"><div class="bl"><span>${esc(phase)} · ${esc(p.name)} · ${esc(p.fig)}</span></div></div>`;
+  const label = paper ? `${phase} · ${p.name} · ${p.fig}` : `Step ${ORDER.indexOf(phase) + 1} · ${p.plain}`;
+  return `<div class="row band" style="--phc:${p.col}"><div class="bl"><span>${esc(label)}</span></div></div>`;
 }
 function draw(ev, animate){
   const flow = $('#flow');
   if (!played.length || flow.querySelector('.empty')) flow.innerHTML = '';
   let html = '';
   if (ev.phase !== lastPhase && ev.kind !== 'scene'){ html += bandFor(ev.phase); lastPhase = ev.phase; }
+  if (ev.kind === 'outcome' && ev.ok && ev.fp && pendingKeys[ev.fp]) html = '';
   // Merge the second half of a successful key agreement into one bar
   if (ev.kind === 'outcome' && ev.ok && ev.fp && pendingKeys[ev.fp]){
     const prev = pendingKeys[ev.fp]; delete pendingKeys[ev.fp];
     const bar = flow.querySelector(`.row[data-fp="${CSS.escape(ev.fp)}"] .keybar`);
-    if (bar){ bar.innerHTML = `🔑 SK<sub>ij</sub> agreed · ${esc(prev.avt)} ⇄ ${esc(ev.from)}
-      <code>fp ${esc(ev.fp.slice(0, 8))} = ${esc(ev.fp.slice(0, 8))}</code>`; bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; }
+    if (bar){ bar.innerHTML = paper
+      ? `🔑 SK<sub>ij</sub> agreed · ${esc(prev.avt)} ⇄ ${esc(ev.from)} <code>fp ${esc(ev.fp.slice(0, 8))} = ${esc(ev.fp.slice(0, 8))}</code>`
+      : `🔑 ${esc(prev.avt)} and ${esc(ev.from)} trust each other · shared secret key agreed <code>fingerprints match</code>`; bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; }
     return;
   }
   const row = rowFor(ev);
@@ -440,10 +478,10 @@ function react(ev){
   if (ev.kind === 'attack' && ev.victim){ forged.add(ev.victim); paintScene(); }
   if (ev.kind === 'scene' && ev.title === 'genuine avatar restored'){ forged.delete(ev.from); paintScene(); }
   if (ev.kind === 'attack_result'){
-    toast(ev.ok ? 'ok' : 'bad', `${ev.ok ? '🛡 Blocked' : '⚠ Got through'} · ${ev.title}`, ev.note);
+    toast(ev.ok ? 'ok' : 'bad', `${ev.ok ? '🛡 Blocked' : '⚠ Got through'} · ${ev.title}`, plainReason(ev.note));
   }
   if (ev.kind === 'note' && !ev.ok && ev.title === 'Refused on the device'){
-    toast('ok', `🛡 ${ev.from}: refused on the device`, `${ev.note} — nothing was sent to the server`);
+    toast('ok', `🛡 ${ev.from}: stopped on the device`, `${plainReason(ev.note)} — nothing was sent to the server`);
   }
   if (ev.kind === 'outcome'){
     if (ev.ok){
@@ -475,30 +513,32 @@ $('#ovl').onclick = e => { if (e.target.id === 'ovl') closeOvl(); };
 const avImg = (avt, uid) => `<img src="/api/avatar.svg?avt=${encodeURIComponent(avt)}&uid=${uid}&_=${Date.now()}" alt="${esc(avt)}">`;
 function showKeyOverlay(pair){
   const [a, b] = pair;
-  overlay(`<div class="sm">Phase IV-D · Fig. 4</div><div class="big">Mutual authentication succeeded</div>
-    <div class="sm">Each avatar proved its appearance matches the first-image commitment FI registered on SS<sub>j</sub>.</div>
+  overlay(`<div class="sm">${paper ? 'Phase IV-D · Fig. 4' : 'Avatars verified each other'}</div><div class="big">Mutual authentication succeeded</div>
+    <div class="sm">${paper ? 'Each avatar proved its appearance matches the first-image commitment FI registered on SS<sub>j</sub>.'
+      : 'Each avatar proved that the way it looks right now matches the look it registered with.'}</div>
     <div class="duo"><figure>${avImg(a.from, 'ka')}<figcaption>${esc(a.from)}</figcaption></figure>
       <div class="mid">🔑</div><figure>${avImg(b.from, 'kb')}<figcaption>${esc(b.from)}</figcaption></figure></div>
-    <div class="sm">Both derived the same session key SK<sub>ij</sub> = h(D6 ‖ D8). Only fingerprints are shown — the key never left the devices.</div>
+    <div class="sm">${paper ? 'Both derived the same session key SK<sub>ij</sub> = h(D6 ‖ D8). Only fingerprints are shown — the key never left the devices.'
+      : 'They now share a secret key for talking privately. Below are its fingerprints — identical, yet the key itself never left their devices.'}</div>
     <div class="fps"><span>${esc(a.fp)}</span><span>=</span><span>${esc(b.fp)}</span></div>`, 'gold', 7000);
   confetti();
 }
 function showRejectOverlay(ev){
-  overlay(`<div class="sm">Phase IV-D · impersonation attempt</div><div class="big">✖ Authentication rejected</div>
+  overlay(`<div class="sm">${paper ? 'Phase IV-D · impersonation attempt' : 'Impersonation attempt'}</div><div class="big">✖ Authentication rejected</div>
     <div class="duo"><figure>${avImg(ev.from, 'ra')}<figcaption>${esc(ev.from)} (verifier)</figcaption></figure>
       <div class="mid">⛔</div><figure>${avImg(ev.to, 'rb')}<figcaption>${esc(ev.to)} as seen in the scene</figcaption></figure></div>
-    <div class="sm">${esc((ev.note || '').replace('Avatar authentication failed: ', ''))}</div>
-    <div class="sm" style="margin-top:8px">The appearance captured in the scene no longer hashes to the registered commitment:
-      FI' = h(Img' ‖ x3) ≠ FI.</div>`, 'bad', 9000);
+    <div class="sm"><b style="color:var(--bad)">${esc(plainReason(ev.note))}</b></div>
+    <div class="sm" style="margin-top:8px">${paper ? "The appearance captured in the scene no longer hashes to the registered commitment: FI' = h(Img' ‖ x3) ≠ FI."
+      : `The ${esc(ev.to)} that ${esc(ev.from)} saw doesn't match the look that was registered, so ${esc(ev.from)} refuses to trust it.`}</div>`, 'bad', 9000);
 }
 function showDeepfake(d){
   const diff = (a, b) => { let o = ''; for (let i = 0; i < a.length; i += 2){ const x = a.slice(i, i + 2), y = b.slice(i, i + 2); o += x === y ? y : `<b>${y}</b>`; } return o; };
-  overlay(`<div class="sm">Threat model · deepfake (GAN) reconstruction</div><div class="big" style="color:var(--bad)">${esc(d.avt)} has been deepfaked</div>
+  overlay(`<div class="sm">${paper ? 'Threat model · deepfake (GAN) reconstruction' : 'The attacker made a look-alike'}</div><div class="big" style="color:var(--bad)">${esc(d.avt)} has been deepfaked</div>
     <div class="duo"><figure>${d.svg_genuine}<figcaption>genuine (registered)</figcaption></figure><div class="mid" style="color:var(--bad)">≈</div>
       <figure>${d.svg_forged}<figcaption>forgery now in the scene</figcaption></figure></div>
-    <div class="sm">To a human they look the same. To the protocol, <b style="color:var(--bad)">${d.bytes_differing} of ${d.bytes_total}</b> appearance bytes differ.</div>
-    <div class="hex"><span class="k">Img</span>${esc(d.Img_genuine)}<br><span class="k">Img'</span>${diff(d.Img_genuine, d.Img_forged)}</div>
-    <div class="sm" style="margin-top:12px">Now authenticate with ${esc(d.avt)} from another device — the check must fail.</div>
+    <div class="sm">To a person they look the same. To the system, <b style="color:var(--bad)">${d.bytes_differing} of ${d.bytes_total}</b> ${paper ? 'appearance bytes' : 'tiny details (shape, colour, shading)'} differ.</div>
+    <div class="hex"><span class="k">${paper ? 'Img' : 'real'}</span>${esc(d.Img_genuine)}<br><span class="k">${paper ? "Img'" : 'fake'}</span>${diff(d.Img_genuine, d.Img_forged)}</div>
+    <div class="sm" style="margin-top:12px">Now try to verify ${esc(d.avt)} from another device — it should be rejected.</div>
     <button class="go" onclick="closeOvl()">Got it</button>`, 'bad', 0);
 }
 
@@ -525,10 +565,12 @@ const seenPhases = new Set();
 function renderSteps(now){
   $('#steps').innerHTML = ORDER.map((p, i) => {
     const cls = p === now ? 'now' : seenPhases.has(p) ? 'done' : '';
-    return `<div class="chip ${cls}" style="--phc:${PH[p].col}"><span class="n">${seenPhases.has(p) && p !== now ? '✓' : i + 1}</span>${PH[p].name.split(' ')[0]} ${p}</div>`;
+    const name = paper ? `${PH[p].name.split(' ')[0]} ${p}` : PH[p].plain;
+    return `<div class="chip ${cls}" style="--phc:${PH[p].col}"><span class="n">${seenPhases.has(p) && p !== now ? '✓' : i + 1}</span>${esc(name)}</div>`;
   }).join('');
 }
-function setPhase(p){ if (!PH[p]) return; seenPhases.add(p); renderSteps(p); }
+let nowPhase = null;
+function setPhase(p){ if (!PH[p]) return; seenPhases.add(p); nowPhase = p; renderSteps(p); }
 renderSteps(null);
 
 /* ================= right column ================= */
@@ -557,18 +599,21 @@ function paintDevices(){
   sel.innerHTML = on.map(([p, d]) => `<option value="${esc(p)}">${esc(d.avt || p)}</option>`).join('') || '<option value="">no device online</option>';
   if (on.some(([p]) => p === cur)) sel.value = cur;
 }
-const short = v => v && v.length > 14 ? v.slice(0, 10) + '…' : (v || '—');
+const short = v => v && v.length > 10 ? v.slice(0, 7) + '…' : (v || '—');
+let lastObs = null;
 function paintStore(d){
   const rows = d.server_db || [];
-  $('#tDb').innerHTML = (rows.length ? `<table><tr><th>avt_i</th><th>RID_i</th><th>D1</th><th>FI_i</th><th>x3</th></tr>` +
+  lastObs = d;
+  const cols = ['avt_i', 'RID_i', 'D1', 'FI_i', 'x3'];
+  $('#tDb').innerHTML = (rows.length ? `<table><tr>${cols.map(c => `<th>${esc(G(c))}</th>`).join('')}</tr>` +
     rows.map(r => `<tr><td>${esc(r.avt_i)}</td><td>${esc(short(r.RID_i))}</td><td>${esc(short(r.D1))}</td><td>${esc(short(r.FI_i))}</td><td>${esc(short(r.x3))}</td></tr>`).join('') + '</table>'
     : '<div style="color:var(--ink2)">No registrations yet.</div>') +
-    `<div class="cap">Kept on SS<sub>j</sub></div><div class="chips y">${(d.server_fields || []).map(f => `<code>${esc(f)}</code>`).join('')}</div>
-     <div class="cap">Never reaches SS<sub>j</sub></div><div class="chips n">${(d.never_stored || []).map(f => `<code>${esc(f)}</code>`).join('')}</div>`;
+    `<div class="cap">Kept on the server</div><div class="chips y">${(d.server_fields || []).map(f => `<code>${esc(G(f))}</code>`).join('')}</div>
+     <div class="cap">Never reaches the server</div><div class="chips n">${(d.never_stored || []).map(f => `<code>${esc(G(f))}</code>`).join('')}</div>`;
   const ch = d.blockchain || [];
-  $('#tChain').innerHTML = ch.length ? `<table><tr><th>HID_i</th><th>PK_i</th></tr>` +
+  $('#tChain').innerHTML = ch.length ? `<table><tr><th>${esc(G('HID_i'))}</th><th>${esc(G('PK_i'))}</th></tr>` +
     ch.map(e => `<tr><td>${esc(short(e.HID))}</td><td>${esc((e.PK || '').replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '').slice(8, 22))}…</td></tr>`).join('') +
-    '</table><div class="cap">Only (HID_i, PK_i) — no avatar features, no commitments</div>' : '<div style="color:var(--ink2)">Ledger empty.</div>';
+    `</table><div class="cap">${paper ? 'Only (HID_i, PK_i) — no avatar features, no commitments' : 'Only a pseudonym and a public key — nothing about the avatar'}</div>` : '<div style="color:var(--ink2)">Nothing on the blockchain yet.</div>';
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
@@ -634,23 +679,23 @@ $('#btnClear').onclick = () => { played = []; queue = []; redraw(); };
 /* ================= presenter mode ================= */
 const count = (f) => allEvents.filter(f).length;
 const STEPS = [
-  {t: 'Meet the cast', d: 'Two users on their own devices, the scenario server SSj, and the blockchain. Open the Alice and Bob device pages.',
+  {t: 'Meet the cast', d: 'Two users, each with their own device; a metaverse server; a public blockchain; and an attacker who controls the network. Open the Alice and Bob device pages.',
    done: () => Object.values(devices).filter(x => x.online).length >= 2},
-  {t: 'Register both users · Fig. 2', d: 'On each device press Register. SSj captures the rendered avatar and anchors FI = h(Img ‖ x3); only (HID, PK) goes on chain.',
+  {t: 'Sign up both users (Fig. 2)', d: 'On each device press Register. The server takes a snapshot of the avatar and keeps a secret fingerprint of it. Only a pseudonym goes on the blockchain.',
    done: () => new Set(allEvents.filter(e => e.kind === 'msg' && e.title === 'Registration request' && e.ok && e.from !== 'Attacker').map(e => e.from)).size >= 2},
-  {t: 'What the server keeps', d: 'SSj stores {avt, RID, D1, FI, x3} — never the password, face, biometric key or private key. The ledger only has (HID, PK).',
+  {t: 'What the server keeps', d: 'Look at the green list: no password, no face scan, no private key ever reaches the server (red list). The blockchain only has pseudonyms.',
    hl: '#pStore', done: null},
-  {t: 'A wrong password never leaves the device', d: 'On Alice\'s device, log in with a wrong password. The local check UG_i fails before anything is sent.',
+  {t: 'A wrong password never leaves the device', d: 'On Alice\'s device, type a wrong password and log in. The device itself catches it — nothing is sent.',
    done: () => count(e => e.kind === 'note' && e.title === 'Refused on the device') > 0},
-  {t: 'Log in both users · Fig. 3', d: 'Log in on both devices. MSG1 carries no identifier, yet SSj identifies the user and both sides derive the same session key.',
+  {t: 'Log in both users (Fig. 3)', d: 'Log in on both devices (correct password). The login contains no username, yet the server recognises the user and both sides agree on a session key.',
    done: () => new Set(allEvents.filter(e => e.kind === 'msg' && e.title === 'MSG2').map(e => e.to)).size >= 2},
-  {t: 'Avatar-to-avatar authentication · Fig. 4', d: 'On Alice\'s device, press Authenticate under Bob. Each avatar proves its appearance matches its first-image commitment.',
+  {t: 'Avatars verify each other (Fig. 4)', d: 'On Alice\'s device, press Authenticate under Bob. Each proves the way it looks now matches the look it registered with.',
    hl: '#stage', done: () => Object.values(outcomes).some(v => v.length >= 2)},
-  {t: 'Network attacks · Sec. V', d: 'Fire the attacks: forged login, stale timestamp, clone registration, forged notify, replay. Every one is refused.',
+  {t: 'Attacks', d: 'Try the attacker\'s buttons: fake login, old message, fake sign-up, grabbing fingerprints, replaying a login. Every one is blocked.',
    hl: '#pAttack', done: () => count(e => e.kind === 'attack_result') >= 3},
-  {t: 'The deepfake', d: 'Deepfake Bob, then authenticate with him again from Alice\'s device. It looks identical, but the commitment no longer matches.',
+  {t: 'The deepfake', d: 'Deepfake Bob, then verify him again from Alice\'s device. The copy looks identical, but its details don\'t match what was registered — rejected.',
    hl: '#pAttack', done: () => allEvents.some(e => e.kind === 'outcome' && !e.ok)},
-  {t: 'That\'s the scheme', d: 'Unlinkable logins, commitments that never leave SSj, mutual authentication with a fresh key — and impersonation, replay and deepfakes all rejected.',
+  {t: 'That\'s the scheme', d: 'Private logins, avatar fingerprints that never leave the server, avatars that verify each other with a fresh secret key — and impersonation, replay and deepfakes all stopped.',
    done: null},
 ];
 let pIdx = 0, presenting = false;
@@ -686,7 +731,20 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') $('#pBack').click();
 });
 
+function applyNotation(){
+  $('#btnNotation').classList.toggle('on', paper);
+  document.querySelectorAll('[data-plain]').forEach(n => n.textContent = paper ? n.dataset.paper : n.dataset.plain);
+  renderLanes(); renderSteps(nowPhase); redraw();
+  if (lastObs) paintStore(lastObs);
+}
+$('#btnNotation').onclick = () => {
+  paper = !paper;
+  try { localStorage.setItem('notation', paper ? 'paper' : 'plain'); } catch (e) {}
+  applyNotation();
+};
+
 lanes = laneOrder(); renderLanes();
+applyNotation();
 pump(); pollEvents(); pollObserver();
 </script>
 </body>

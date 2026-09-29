@@ -551,8 +551,9 @@ def attack(kind):
     import requests as rq
     as_attacker = {"X-Demo-Actor": demo_events.ATTACKER}
 
-    def announce(title, note):
-        demo_events.emit("attack", "V", demo_events.ATTACKER, title=title, note=note)
+    def announce(title, note, explain):
+        demo_events.emit("attack", "V", demo_events.ATTACKER, title=title, note=note,
+                         plain=title, explain=explain)
 
     def verdict(resp, expect_reject=True):
         rejected = resp.status_code >= 400
@@ -575,7 +576,8 @@ def attack(kind):
         if not db:
             return jsonify({"error": "Register a user first"}), 400
         victim = next(iter(db.values()))["avt_i"]
-        announce("Clone registration", f"register a second identity under {victim}")
+        announce("Clone registration", f"register a second identity under {victim}",
+                 f"sign up a second, fake {victim}")
         sk = ECCurveSim.generate_private_key()
         payload = {
             "HID_i": h("clone", str(time.time())).hex(),
@@ -587,13 +589,15 @@ def attack(kind):
 
     if kind == 'tamper':
         # A login message with fields the attacker made up.
-        announce("Forged login", "MS1 / MS2 made up without any user's secrets")
+        announce("Forged login", "MS1 / MS2 made up without any user's secrets",
+                 "a made-up login, without knowing anyone's password")
         payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(), "T1": str(time.time())}
         return verdict(rq.post(f"{base}/api/login", json=payload, headers=as_attacker, timeout=10))
 
     if kind == 'stale':
         # A login sent long after its timestamp's window closed.
-        announce("Stale timestamp", f"T1 set {TS_WINDOW + 120}s in the past")
+        announce("Stale timestamp", f"T1 set {TS_WINDOW + 120}s in the past",
+                 f"a login message sent {TS_WINDOW + 120} seconds too late")
         payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(),
                    "T1": str(time.time() - (TS_WINDOW + 120))}
         return verdict(rq.post(f"{base}/api/login", json=payload, headers=as_attacker, timeout=10))
@@ -604,7 +608,8 @@ def attack(kind):
         avts = [rec["avt_i"] for rec in db.values()]
         if len(avts) < 2:
             return jsonify({"error": "Register two users first"}), 400
-        announce("Forged notification", f"ask SS_j for the commitments of {avts[0]} and {avts[1]}")
+        announce("Forged notification", f"ask SS_j for the commitments of {avts[0]} and {avts[1]}",
+                 f"ask for {avts[0]}'s and {avts[1]}'s avatar fingerprints without logging in")
         payload = {"avt_i": avts[0], "avt_j": avts[1], "T": str(time.time()),
                    "tag": os.urandom(32).hex()}
         return verdict(rq.post(f"{base}/api/interact/notify", json=payload, headers=as_attacker, timeout=10))
@@ -626,7 +631,8 @@ def attack(kind):
         demo_events.mark_forged(avt)
         demo_events.emit("attack", "V", demo_events.ATTACKER, title="Deepfake injected",
                          note=f"{avt} replaced in the scene · {differing}/{len(img_g)} appearance bytes differ",
-                         victim=avt)
+                         victim=avt, plain="Deepfake injected",
+                         explain=f"{avt} swapped for a look-alike ({differing} of {len(img_g)} details differ)")
         return jsonify({
             "kind": kind, "avt": avt, "rel_error": rel,
             "bytes_total": len(img_g),
@@ -645,7 +651,8 @@ def attack(kind):
         target = devices.get(body.get('device'), {}).get('addr')
         if not target:
             return jsonify({"error": "Pick a device that is online"}), 400
-        announce("Replay a recorded login", f"resend {body.get('device')}'s last MSG1 byte for byte")
+        announce("Replay a recorded login", f"resend {body.get('device')}'s last MSG1 byte for byte",
+                 f"resend a login recorded from {body.get('device')}'s device")
         try:
             resp = rq.post(f"http://{target}/api/attack/replay", json={}, timeout=10)
             data = resp.json()
