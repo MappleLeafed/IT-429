@@ -326,32 +326,34 @@ class Channel:
         self.me = me
         # Only accept messages that arrive after we joined (server clock)
         self.since = fetch_params(server)["server_time"]
+        self.http = requests.Session()      # keep-alive: one connection instead of one per poll
 
     def render(self, avatar_dict):
-        requests.put(f"{self.url}/api/scene/{self.me}", json=avatar_dict, timeout=5).raise_for_status()
+        self.http.put(f"{self.url}/api/scene/{self.me}", json=avatar_dict, timeout=5).raise_for_status()
 
     def leave(self):
         try:
-            requests.delete(f"{self.url}/api/scene/{self.me}", timeout=5)
+            self.http.delete(f"{self.url}/api/scene/{self.me}", timeout=5)
         except requests.RequestException:
             pass
 
     def capture(self, avt):
         """Looks at avatar `avt` in the scene and captures its appearance features Img."""
-        resp = requests.get(f"{self.url}/api/scene/{avt}", timeout=5)
+        resp = self.http.get(f"{self.url}/api/scene/{avt}", timeout=5)
         if resp.status_code != 200:
             raise InteractionError(f"Avatar {avt} is not visible in the scene")
         return capture_appearance(AvatarConfig.from_dict(resp.json()))
 
     def send(self, to, msg_type, body):
-        requests.post(f"{self.url}/api/channel/send",
+        self.http.post(f"{self.url}/api/channel/send",
                       json={"to": to, "from": self.me, "type": msg_type, "body": body}, timeout=5).raise_for_status()
 
     def recv(self, msg_type, expect_from=None, timeout=INTERACT_TIMEOUT):
         deadline = time.time() + timeout
         while time.time() < deadline:
-            resp = requests.get(f"{self.url}/api/channel/recv",
-                                params={"to": self.me, "type": msg_type, "since": self.since}, timeout=5)
+            wait = max(0.0, min(3.0, deadline - time.time()))
+            resp = self.http.get(f"{self.url}/api/channel/recv", timeout=wait + 5,
+                                 params={"to": self.me, "type": msg_type, "since": self.since, "wait": wait})
             if resp.status_code == 200:
                 msg = resp.json()
                 if expect_from is None or msg["from"] == expect_from:
@@ -363,7 +365,7 @@ class Channel:
 
     def lookup_pk(self, HID):
         """Retrieves PK from the blockchain using HID."""
-        resp = requests.get(f"{self.url}/api/blockchain/{HID}", timeout=5)
+        resp = self.http.get(f"{self.url}/api/blockchain/{HID}", timeout=5)
         if resp.status_code != 200:
             raise InteractionError("HID not found on blockchain")
         return ECCurveSim.deserialize_public_key(resp.json()["PK"])
@@ -422,13 +424,14 @@ def interact_initiate(session, ch, avt_j):
     print(f"      [OK] MS6 verified -- {avt_j} authenticated.")
     return SK_ij, comp
 
-def interact_respond(session, ch):
-    """Uj's side: steps 3 and 5."""
+def interact_respond(session, ch, request_msg=None):
+    """Uj's side: steps 3 and 5. `request_msg` is the step-1 message if already received."""
     avt_j, SK_j, sk_j = session["avt_i"], session["SK"], session["sk_i"]
     comp = 0.0
 
-    print(f"  [*] {avt_j} waiting for an interaction request...")
-    request_msg = ch.recv("request")["body"]
+    if request_msg is None:
+        print(f"  [*] {avt_j} waiting for an interaction request...")
+        request_msg = ch.recv("request")["body"]
     avt_i = request_msg["avt_i"]
     print(f"  [*] Request from {avt_i}; waiting for D3 from SS_j...")
     while True:
@@ -468,6 +471,37 @@ def interact_respond(session, ch):
     ch.send(avt_i, "auth2", {"D7": D7.hex(), "MS6": MS6.hex(), "T5": T5})
     return SK_ij, comp
 
+def run_interact_session(session, server, peer=None, ch=None, request_msg=None, keep_scene=False):
+    """
+    Phase IV-D for a session that is already logged in: initiate with `peer`, or
+    respond (to `request_msg` if it was already received on `ch`).
+    Returns {"SK_ij", "comp_ms", "peer"} or False.
+    """
+    print(f"\n--- [PHASE 4: AVATAR AUTHENTICATION] ---")
+    own_channel = ch is None
+    if own_channel:
+        ch = Channel(server, session["avt_i"])
+        ch.render(session["avatar"])
+        print(f"[*] {session['avt_i']} entered the scene.")
+    try:
+        if peer:
+            SK_ij, comp = interact_initiate(session, ch, peer)
+        else:
+            if request_msg is not None:
+                peer = request_msg["avt_i"]
+            SK_ij, comp = interact_respond(session, ch, request_msg)
+    except (InteractionError, ValueError) as e:
+        print(f"[ERROR] Avatar authentication failed: {e}")
+        return False
+    finally:
+        if own_channel and not keep_scene:
+            ch.leave()
+
+    print("\n[SUCCESS] Avatar-to-Avatar Mutual Authentication Complete!")
+    print(f"  - Protocol Computation Time: {comp * 1000:.2f} ms")
+    print(f"  - Established Avatar Session Key (SK_ij): {SK_ij.hex()[:16]}...")
+    return {"SK_ij": SK_ij, "comp_ms": comp * 1000, "peer": peer}
+
 def run_interact(args):
     """Logs in, joins the scene, then runs avatar authentication as initiator (--peer) or responder (--listen)."""
     if bool(args.peer) == bool(args.listen):
@@ -476,27 +510,7 @@ def run_interact(args):
     session = run_login(args)
     if not session:
         return False
-
-    print(f"\n--- [PHASE 4: AVATAR AUTHENTICATION] ---")
-    ch = Channel(args.server, session["avt_i"])
-    ch.render(session["avatar"])
-    print(f"[*] {session['avt_i']} entered the scene.")
-    try:
-        if args.peer:
-            SK_ij, comp = interact_initiate(session, ch, args.peer)
-        else:
-            SK_ij, comp = interact_respond(session, ch)
-    except (InteractionError, ValueError) as e:
-        print(f"[ERROR] Avatar authentication failed: {e}")
-        return False
-    finally:
-        ch.leave()
-
-    print("\n[SUCCESS] Avatar-to-Avatar Mutual Authentication Complete!")
-    print(f"  - Protocol Computation Time: {comp * 1000:.2f} ms")
-    print(f"  - Established Avatar Session Key (SK_ij): {SK_ij.hex()[:16]}...")
-    return {"SK_ij": SK_ij, "comp_ms": comp * 1000}
-
+    return run_interact_session(session, args.server, peer=args.peer)
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Mobile Client (SD_i) simulator")

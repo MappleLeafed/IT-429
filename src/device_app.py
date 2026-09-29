@@ -15,6 +15,12 @@ Why a separate process, rather than folding this into server.py:
     agent runs as its own process, with its own data directory, and talks to
     SS_j over exactly the same HTTP API the CLI client uses.
 
+While logged in, the device stays in the scene and answers authentication
+requests automatically, so a presenter only has to press "Authenticate" on one
+side. It also tells the server's demo console what the server cannot see for
+itself: a login refused on the device, and the outcome of avatar authentication
+(with a fingerprint of SK_ij, never the key).
+
 Run one instance per user:
 
     python src/device_app.py --profile alice --port 5101 --server 127.0.0.1:5000
@@ -26,11 +32,13 @@ two users on one laptop never share stored values.
 import argparse
 import contextlib
 import io
+import logging
 import os
 import socket
 import sys
 import threading
 import time
+import zlib
 
 # Each device agent owns a private data directory. This must be set before
 # config (and therefore DATA_DIR) is imported by anything else.
@@ -47,16 +55,22 @@ os.environ['METAVERSE_AUTH_DATA_DIR'] = os.path.abspath(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from flask import Flask, jsonify, request, render_template, Response  # noqa: E402
+import requests as rq  # noqa: E402
 
 import mobile_client_sim as client  # noqa: E402
-from avatar_sim import AvatarConfig, capture_appearance, forge_appearance  # noqa: E402
+from avatar_sim import AvatarConfig  # noqa: E402
 from avatar_render import describe, render_avatar_svg  # noqa: E402
 from config import DATA_DIR, INTERACT_TIMEOUT  # noqa: E402
+from demo_events import fingerprint  # noqa: E402
+from serve import serve  # noqa: E402
 
 app = Flask(__name__)
+app.config['TEMPLATES_AUTO_RELOAD'] = True   # edit the demo pages without restarting
 
 PROFILE = _known.profile
 SERVER = "127.0.0.1:5000"
+HTTP = rq.Session()     # keep-alive to the scenario server
+MY_ADDR = None          # "ip:port" the scenario server can reach this device on
 
 # ---------------------------------------------------------
 # Live device state (in memory only -- never written to disk)
@@ -69,27 +83,22 @@ _state = {
     "last_trace": [],
     "busy": False,
     "last_login_msg": None,   # what this device last put on the wire, for the replay demo
+    "channel": None,          # public-channel view while signed in
+    "listening": False,
 }
 
 
 def _classify(line):
     """Turns one printed client line into a structured trace event for the UI."""
-    raw = line.rstrip()
-    text = raw.strip()
+    text = line.rstrip().strip()
     if not text:
         return None
-    if text.startswith('--- [') and text.endswith(']---') or (text.startswith('--- [') and text.endswith('---')):
+    if text.startswith('--- ['):
         return {"level": "phase", "text": text.strip('- ').strip()}
-    if text.startswith('[ERROR]'):
-        return {"level": "error", "text": text[7:].strip()}
-    if text.startswith('[SUCCESS]'):
-        return {"level": "success", "text": text[9:].strip()}
-    if text.startswith('[*]'):
-        return {"level": "step", "text": text[3:].strip()}
-    if text.startswith('[+]'):
-        return {"level": "op", "text": text[3:].strip()}
-    if text.startswith('[!]'):
-        return {"level": "warn", "text": text[3:].strip()}
+    for prefix, level in (('[ERROR]', 'error'), ('[SUCCESS]', 'success'), ('[*]', 'step'),
+                          ('[+]', 'op'), ('[!]', 'warn')):
+        if text.startswith(prefix):
+            return {"level": level, "text": text[len(prefix):].strip()}
     if text.startswith('-'):
         return {"level": "result", "text": text.lstrip('- ').strip()}
     return {"level": "detail", "text": text}
@@ -115,8 +124,7 @@ class _Tee(io.StringIO):
                 sys.__stdout__.write(line + "\n")
             except (UnicodeEncodeError, ValueError, OSError):
                 # A Windows console in a legacy code page cannot encode every
-                # character the client prints. The UI already has the event, so
-                # losing the echo is fine -- failing the request would not be.
+                # character the client prints. The UI already has the event.
                 pass
         return len(s)
 
@@ -124,12 +132,16 @@ class _Tee(io.StringIO):
         sys.__stdout__.flush()
 
 
+# redirect_stdout is process-wide; the listener thread and request threads
+# must not capture each other's output.
+_trace_lock = threading.Lock()
+
+
 @contextlib.contextmanager
 def traced():
     """Runs a client call, capturing its output as a trace list."""
     events = []
-    tee = _Tee(events)
-    with contextlib.redirect_stdout(tee):
+    with _trace_lock, contextlib.redirect_stdout(_Tee(events)):
         yield events
 
 
@@ -137,20 +149,28 @@ def _args(command, *extra):
     return client.parse_args([command, SERVER, '--user', PROFILE, *extra])
 
 
-def _creds_args():
-    c = _state["creds"]
-    return ['--id', c["ID_i"], '--pw', c["PW_i"]]
-
-
 def _profile():
     """The stored SD_i values for this profile, or None before registration."""
     return client.load_client_db().get(PROFILE)
+
+
+def _defaults():
+    """Suggested form values per profile, so a live demo needs no typing."""
+    name = PROFILE.lower()
+    return {
+        "id": name,
+        "pw": f"{name}-pass",
+        "avatar": "Avt" + name[:1].upper() + name[1:],
+        "bio_seed": zlib.crc32(name.encode()) % 900 + 100,
+        "avatar_seed": zlib.crc32(("avatar-" + name).encode()) % 90000 + 1000,
+    }
 
 
 def _public_state():
     user = _profile()
     with _lock:
         session, interact, busy = _state["session"], _state["interact"], _state["busy"]
+        listening = _state["listening"]
     return {
         "profile": PROFILE,
         "server": SERVER,
@@ -165,7 +185,31 @@ def _public_state():
         "SK": session["SK"].hex() if session else None,
         "interact": interact,
         "busy": busy,
+        "listening": listening,
+        "defaults": _defaults(),
     }
+
+
+# ---------------------------------------------------------
+# Reports to the demo console
+# ---------------------------------------------------------
+def _report(event=None):
+    """Announces this device to SS_j's demo console; optionally reports an outcome."""
+    user = _profile()
+    with _lock:
+        logged_in = _state["session"] is not None
+    payload = {"profile": PROFILE, "addr": MY_ADDR, "avt": user["avt_i"] if user else None,
+               "logged_in": logged_in, "event": event}
+    try:
+        HTTP.post(f"{client.base_url(SERVER)}/api/demo/report", json=payload, timeout=3)
+    except rq.RequestException:
+        pass
+
+
+def _heartbeat():
+    while True:
+        _report()
+        time.sleep(3)
 
 
 # ---------------------------------------------------------
@@ -184,32 +228,31 @@ def avatar_svg():
     badge = request.args.get('badge')
     color = request.args.get('color', '#2a78d6')
     uid = request.args.get('uid', 'x')
+    empty = Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
 
     if seed is not None:
         cfg = AvatarConfig.from_seed(seed)
         label = request.args.get('label', f"seed {seed}")
     elif avt:
         try:
-            import requests as rq
-            resp = rq.get(f"{client.base_url(SERVER)}/api/scene/{avt}", timeout=4)
+            resp = HTTP.get(f"{client.base_url(SERVER)}/api/scene/{avt}", timeout=4)
             if resp.status_code != 200:
-                return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+                return empty
             cfg = AvatarConfig.from_dict(resp.json())
-        except Exception:
-            return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+        except Exception:                                       # noqa: BLE001
+            return empty
         label = avt
     else:
         user = _profile()
         if not user:
-            return Response("<svg xmlns='http://www.w3.org/2000/svg'/>", mimetype='image/svg+xml')
+            return empty
         cfg = AvatarConfig.from_dict(user["avatar"])
         label = user["avt_i"]
 
     requested = request.args.get('label')
     svg = render_avatar_svg(cfg, label=label if requested is None else (requested or None),
                             uid=uid, badge=badge, badge_color=color)
-    return Response(svg, mimetype='image/svg+xml',
-                    headers={"Cache-Control": "no-store"})
+    return Response(svg, mimetype='image/svg+xml', headers={"Cache-Control": "no-store"})
 
 
 @app.route('/api/state')
@@ -245,6 +288,7 @@ def register():
             ok = False
     with _lock:
         _state["last_trace"] = events
+    _report()
     return jsonify({"ok": bool(ok), "trace": events, "state": _public_state()})
 
 
@@ -253,6 +297,7 @@ def login():
     body = request.get_json(force=True, silent=True) or {}
     if not _profile():
         return jsonify({"ok": False, "error": "Nothing registered on this device yet."}), 400
+    _stop_listening()
 
     bio = body.get('bio_seed')
     extra = ['--id', str(body.get('id', '')), '--pw', str(body.get('pw', ''))]
@@ -267,8 +312,8 @@ def login():
             sent.update(kw['json'])
         return real_post(url, **kw)
 
-    client.requests.post = capture
     with traced() as events:
+        client.requests.post = capture
         try:
             session = client.run_login(_args('login', *extra))
         except Exception as e:                                  # noqa: BLE001
@@ -281,16 +326,23 @@ def login():
         _state["last_trace"] = events
         if sent.get("MS1"):
             _state["last_login_msg"] = dict(sent)
+        _state["interact"] = None
         if session:
             _state["session"] = session
-            # Held in memory for the duration of the unlocked session, so the
-            # avatar phase can re-derive r_i without asking again -- the same
-            # thing a real device does while the user stays signed in.
+            # Held in memory for the duration of the unlocked session -- the
+            # same thing a real device does while the user stays signed in.
             _state["creds"] = {"ID_i": str(body.get('id', '')), "PW_i": str(body.get('pw', '')),
                                "bio_seed": bio}
         else:
             _state["session"] = None
             _state["creds"] = None
+
+    if session:
+        _start_listening(session)
+        _report()
+    elif not sent.get("MS1"):
+        reason = next((e["text"] for e in reversed(events) if e["level"] == "error"), "refused")
+        _report({"type": "local_refusal", "reason": reason})
     return jsonify({"ok": bool(session), "trace": events, "state": _public_state()})
 
 
@@ -301,13 +353,13 @@ def attack_replay():
     resends it verbatim. The device keeps the message only so the demo has
     something authentic to replay -- it is exactly the bytes that went out.
     """
-    import requests as rq
     with _lock:
         msg = _state["last_login_msg"]
     if not msg:
         return jsonify({"ok": False, "error": "No login has been sent from this device yet."}), 400
     try:
-        resp = rq.post(f"{client.base_url(SERVER)}/api/login", json=msg, timeout=10)
+        resp = HTTP.post(f"{client.base_url(SERVER)}/api/login", json=msg, timeout=10,
+                       headers={"X-Demo-Actor": "Attacker"})
     except Exception as e:                                      # noqa: BLE001
         return jsonify({"ok": False, "error": str(e)}), 502
     rejected = resp.status_code >= 400
@@ -327,38 +379,97 @@ def attack_replay():
 
 @app.route('/api/logout', methods=['POST'])
 def logout():
+    _stop_listening()
     with _lock:
         _state["session"] = None
         _state["creds"] = None
         _state["interact"] = None
+    _report()
     return jsonify({"ok": True, "state": _public_state()})
 
 
-def _run_interaction(mode, peer):
-    """Runs Phase IV-D in the background; the UI polls /api/state."""
-    extra = _creds_args()
-    if _state["creds"].get("bio_seed") not in (None, ""):
-        extra += ['--bio-seed', str(int(_state["creds"]["bio_seed"]))]
-    extra += (['--peer', peer] if mode == 'peer' else ['--listen'])
+# ---------------------------------------------------------
+# Phase IV-D: stay in the scene and answer requests while signed in
+# ---------------------------------------------------------
+_finished = iter(range(1, 10 ** 9))
 
-    with traced() as events:
-        try:
-            result = client.run_interact(_args('interact', *extra))
-        except Exception as e:                                  # noqa: BLE001
-            events.append({"level": "error", "text": str(e), "t": time.time()})
-            result = False
 
+def _finish_interaction(result, events, role, peer):
     with _lock:
         _state["last_trace"] = events
-        _state["busy"] = False
         if result:
             _state["interact"] = {
-                "status": "success", "role": mode, "peer": peer,
-                "SK_ij": result["SK_ij"].hex(), "comp_ms": round(result["comp_ms"], 2),
+                "status": "success", "role": role, "peer": result.get("peer") or peer,
+                "SK_ij": result["SK_ij"].hex(), "fp": fingerprint(result["SK_ij"]),
+                "comp_ms": round(result["comp_ms"], 2),
             }
         else:
             last = next((e["text"] for e in reversed(events) if e["level"] == "error"), "Authentication failed")
-            _state["interact"] = {"status": "failed", "role": mode, "peer": peer, "error": last}
+            _state["interact"] = {"status": "failed", "role": role, "peer": peer, "error": last}
+        _state["interact"]["n"] = next(_finished)     # lets the UI announce each result once
+        outcome = dict(_state["interact"])
+    _report({"type": "interaction", "ok": outcome["status"] == "success", "role": role,
+             "peer": outcome.get("peer"), "fp": outcome.get("fp"), "error": outcome.get("error"),
+             "comp_ms": outcome.get("comp_ms")})
+
+
+def _listen_loop(session, ch):
+    """Answers interaction requests until the user signs out."""
+    while True:
+        with _lock:
+            if _state["channel"] is not ch:
+                return
+        try:
+            request_msg = ch.recv("request", timeout=2)["body"]
+        except client.InteractionError:
+            continue
+        except rq.RequestException:
+            time.sleep(1)
+            continue
+        with _lock:
+            _state["interact"] = {"status": "running", "role": "listen", "peer": request_msg.get("avt_i")}
+        with traced() as events:
+            try:
+                result = client.run_interact_session(session, SERVER, ch=ch, request_msg=request_msg)
+            except Exception as e:                              # noqa: BLE001
+                events.append({"level": "error", "text": str(e), "t": time.time()})
+                result = False
+        _finish_interaction(result, events, "listen", request_msg.get("avt_i"))
+        # Re-render our genuine avatar, undoing any deepfake an attacker put in the scene
+        try:
+            ch.render(session["avatar"])
+        except rq.RequestException:
+            pass
+
+
+def _start_listening(session):
+    ch = client.Channel(SERVER, session["avt_i"])
+    ch.render(session["avatar"])
+    with _lock:
+        _state["channel"] = ch
+        _state["listening"] = True
+    threading.Thread(target=_listen_loop, args=(session, ch), daemon=True).start()
+
+
+def _stop_listening():
+    with _lock:
+        ch, _state["channel"], _state["listening"] = _state["channel"], None, False
+    if ch:
+        ch.leave()
+
+
+def _run_initiator(peer):
+    with _lock:
+        session = _state["session"]
+    with traced() as events:
+        try:
+            result = client.run_interact_session(session, SERVER, peer=peer, keep_scene=True)
+        except Exception as e:                                  # noqa: BLE001
+            events.append({"level": "error", "text": str(e), "t": time.time()})
+            result = False
+    with _lock:
+        _state["busy"] = False
+    _finish_interaction(result, events, "peer", peer)
 
 
 @app.route('/api/interact', methods=['POST'])
@@ -368,17 +479,24 @@ def interact():
     peer = body.get('peer') or None
     if mode not in ('peer', 'listen'):
         return jsonify({"ok": False, "error": "mode must be 'peer' or 'listen'"}), 400
-    if mode == 'peer' and not peer:
-        return jsonify({"ok": False, "error": "an initiator needs a peer avatar"}), 400
+    if mode == 'listen':
+        # Already answering requests automatically while signed in.
+        with _lock:
+            signed_in = _state["session"] is not None
+        if not signed_in:
+            return jsonify({"ok": False, "error": "Log in first."}), 400
+        return jsonify({"ok": True, "state": _public_state(), "timeout": INTERACT_TIMEOUT})
     with _lock:
+        if not _state["session"]:
+            return jsonify({"ok": False, "error": "Log in first."}), 400
+        if not peer:
+            return jsonify({"ok": False, "error": "an initiator needs a peer avatar"}), 400
         if _state["busy"]:
             return jsonify({"ok": False, "error": "An interaction is already running."}), 409
-        if not _state["creds"]:
-            return jsonify({"ok": False, "error": "Log in first."}), 400
         _state["busy"] = True
         _state["interact"] = {"status": "running", "role": mode, "peer": peer}
 
-    threading.Thread(target=_run_interaction, args=(mode, peer), daemon=True).start()
+    threading.Thread(target=_run_initiator, args=(peer,), daemon=True).start()
     return jsonify({"ok": True, "state": _public_state(), "timeout": INTERACT_TIMEOUT})
 
 
@@ -389,8 +507,7 @@ def interact():
 def scene():
     """Who else is visible in the scenario server's scene right now."""
     try:
-        import requests as rq
-        resp = rq.get(f"{client.base_url(SERVER)}/api/scene", timeout=4)
+        resp = HTTP.get(f"{client.base_url(SERVER)}/api/scene", timeout=4)
         if resp.status_code == 200:
             return jsonify(resp.json())
     except Exception:                                           # noqa: BLE001
@@ -402,8 +519,7 @@ def scene():
 def health():
     ok, detail = True, "connected"
     try:
-        import requests as rq
-        rq.get(f"{client.base_url(SERVER)}/api/ping", timeout=3).raise_for_status()
+        HTTP.get(f"{client.base_url(SERVER)}/api/ping", timeout=3).raise_for_status()
     except Exception as e:                                      # noqa: BLE001
         ok, detail = False, f"scenario server unreachable ({e.__class__.__name__})"
     return jsonify({"ok": ok, "detail": detail, "data_dir": DATA_DIR})
@@ -421,7 +537,7 @@ def lan_ip():
 
 
 def main():
-    global SERVER
+    global SERVER, MY_ADDR
     parser = argparse.ArgumentParser(description="Device agent (SD_i) for one user")
     parser.add_argument('--profile', default='user_01', help="local profile name on this device")
     parser.add_argument('--port', type=int, default=5101)
@@ -432,6 +548,10 @@ def main():
     SERVER = args.server
 
     ip = lan_ip()
+    # The server reaches us on loopback when it runs on this laptop, on the LAN otherwise
+    same_host = SERVER.split(':')[0] in ('127.0.0.1', 'localhost', ip)
+    MY_ADDR = f"{'127.0.0.1' if same_host else ip}:{args.port}"
+
     print("=" * 66)
     print(f"  Device agent SD_i  --  profile '{PROFILE}'")
     print("=" * 66)
@@ -440,7 +560,9 @@ def main():
     print(f"  Scenario server     : {SERVER}")
     print(f"  Device storage      : {DATA_DIR}")
     print("=" * 66)
-    app.run(host='0.0.0.0', port=args.port, debug=args.debug, threaded=True)
+    threading.Thread(target=_heartbeat, daemon=True).start()
+    logging.getLogger('werkzeug').setLevel(logging.WARNING)   # the UI polls; keep the console readable
+    serve(app, args.port, debug=args.debug)
 
 
 if __name__ == '__main__':
