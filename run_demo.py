@@ -80,6 +80,8 @@ def main():
     if args.fresh and os.path.isdir(args.data_dir):
         shutil.rmtree(args.data_dir, ignore_errors=True)
     os.makedirs(args.data_dir, exist_ok=True)
+    # data/ is git-ignored but tracked via .gitkeep; --fresh must not delete it.
+    open(os.path.join(args.data_dir, '.gitkeep'), 'a').close()
 
     ports = [args.port] + [args.device_port + i for i in range(len(args.users))]
     busy = [p for p in ports if not free(p)]

@@ -18,7 +18,7 @@ reaches the blockchain.
 | IV-B User registration (fuzzy extractor, HID, FI commitment, blockchain upload) | `server.py`, `mobile_client_sim.py` | done |
 | IV-C Login & mutual authentication (MS1–MS4, SK) | `server.py`, `mobile_client_sim.py` | done |
 | IV-D Avatar-to-avatar authentication (D3–D8, MS5/MS6, SK_ij) | `server.py`, `mobile_client_sim.py` | done |
-| VI Performance evaluation (Tables IV–VI, IX, Figs. 5–6) | `bench/` | done (energy, Tables VII–VIII, needs on-device measurement) |
+| VI Performance evaluation (Tables III–IX, Figs. 5–6) | `bench/` | done |
 
 Supporting simulations:
 - **Biometrics** (`biometric_sim.py`): face embeddings (128-d) quantized to 32 bytes; a
@@ -224,21 +224,31 @@ Run these in order; each step reads the previous step's results.
 |---|---|---|
 | 1 | `venv\Scripts\python bench\primitives.py --label laptop` | Table IV |
 | 2 | `venv\Scripts\python bench\protocol.py --label laptop` | Table V (measured), message/storage samples |
-| 3 | `venv\Scripts\python bench\comm_cost.py` | Table VI, memory (Table IX style) |
-| 4 | `venv\Scripts\python bench\plots.py --label laptop` | Figs. 5 and 6 |
+| 3 | `venv\Scripts\python bench\comm_cost.py` | Tables VI and IX |
+| 4 | `venv\Scripts\python bench\energy.py --label laptop` | Tables VII and VIII |
+| 5 | `venv\Scripts\python bench\plots.py --label laptop` | Figs. 5 and 6 |
 | — | `venv\Scripts\python eval\biometric_roc.py` | fuzzy-extractor calibration (independent) |
 
-Output goes to `bench/results/` (git-ignored). Use a different `--label` per device,
-e.g. `phone-termux` when running the client side on Android via Termux.
+Output goes to `bench/results/` (git-ignored). Pass a `--label` per machine if you run
+the two sides on different laptops.
 
 Reference results on a laptop:
 
 | | This implementation | Paper |
 |---|---|---|
-| Login computation, paper's op model (user Tf+8Th / server 6Th) | 0.36 / 0.011 ms | 21.05 / 0.022 ms |
-| Login communication (paper size model) | 1312 bits | 1312 bits |
-| Login communication (actual binary fields) | 1296 bits | — |
-| Avatar authentication computation per side | ~0.6 ms | not reported |
+| Login computation, paper's op model (user Tf+8Th / server 6Th) | 0.34 / 0.011 ms | 21.05 / 0.022 ms |
+| Login communication, Table VI (Ui / SSj / total) | 608 / 704 / **1312** bits | 608 / 704 / **1312** bits |
+| Login communication (actual binary fields) | 1264 bits | — |
+| Memory, Table IX (user / server / chain) | 1344 / 1088 / **576** bits | 1344 / 1088 / **576** bits |
+| Energy, Table VIII (E1 / E2 / E3) | 2.3 / 1.2 / 3.4 mJ | 22.7 / 11.9 / 33.7 mJ |
+| Avatar authentication computation per side | ~1.3 ms | not reported |
+
+Tables VI and IX reproduce the paper's own rows exactly under its size model. Table VIII
+is not an independent measurement: the paper derives energy as `W = U · I · t` from the
+three device profiles in Table VII and the user-side time in Table V, so our figures are
+lower for the same reason our times are (see below). `bench/energy.py` recomputes the
+paper's printed Table VIII from its own inputs first, as a check on that reading, and
+agrees to within 0.0005 mJ on every cell.
 
 The paper measured the user side on an Android phone; our primitives run on OpenSSL on a
 laptop, so absolute times are ~50× lower. The comparison that carries over is relative:
@@ -261,6 +271,7 @@ Where the paper is ambiguous or where a literal reading is insecure, we chose as
 | Replay protection | Timestamps only | Timestamps plus caches of accepted MS2 (server) and MS5 (responder) | Within the window, a replayed message would otherwise pass |
 | Clone-registration check | `(avt_i, HID_i)` vs local DB and blockchain | `avt_i` vs local DB, `HID_i` vs both | The blockchain stores only `(HID_i, PK_i)` |
 | Nonce size | 160 bits in the cost model | 160 bits | — |
+| Size of `sigma_i` in the memory model | not stated | 160 bits, as a string | Only this reading reproduces the paper's 1344-bit user total in Table IX; helper data is not a hash output |
 
 ## Known limitations
 
@@ -268,6 +279,12 @@ Where the paper is ambiguous or where a literal reading is insecure, we chose as
   576 under the paper's model); compressed points would close the gap.
 - In Phase IV-D the responder gets no key confirmation from the initiator, so it cannot
   tell whether the initiator accepted (as specified in the paper).
-- Energy measurement (Tables VII–VIII) requires running the client on a phone with a
-  power monitor such as the Ampere app.
+- Table VII's voltage and current are the paper's measured device profiles, reused as-is.
+  Measuring your own would need the Ampere app on the devices in question; Table VIII
+  itself needs no instrument, being arithmetic over Table VII and Table V.
+- The fuzzy extractor's 32-byte template carries roughly 64 bits of min-entropy rather
+  than the nominal 256, because the noise it must tolerate limits how finely the
+  embedding can be quantized. Since the helper string is public by design, that figure
+  bounds the secrecy of `r_i`, and it is the `lb` term in the paper's ROR bound. The
+  number describes the simulated embeddings, not real faces.
 - The server keeps the scene and mailboxes in memory; restart clears them.

@@ -24,7 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 os.environ.setdefault('METAVERSE_AUTH_DATA_DIR', tempfile.mkdtemp(prefix='metaverse_auth_bench_'))
 
-from common import PAPER_COMPUTATION, PAPER_LOGIN_OPS, load_json, machine_info, save_json
+from common import (PAPER_COMPUTATION, PAPER_COMPUTATION_OPS, PAPER_LOGIN_OPS,
+                    load_json, machine_info, save_json)
 
 import requests
 from werkzeug.serving import make_server
@@ -245,6 +246,28 @@ if __name__ == '__main__':
         paper_s = PAPER_LOGIN_OPS["server"]["Th"] * prim["Th"]
         print(f"  paper's op model (user Tf+8Th, server 6Th) with our timings: user {paper_u:.4f} ms, server {paper_s:.4f} ms")
     print(f"  paper reported    : user {PAPER_COMPUTATION['Proposed (paper)'][0]} ms, server {PAPER_COMPUTATION['Proposed (paper)'][1]} ms")
+
+    # --- Table V ---------------------------------------------------------
+    print("\nTable V -- computational costs comparison (ms)")
+    hdr = f"  {'scheme':<23} {'Ui operations':<23} {'Ui':>9}  {'SSj operations':<23} {'SSj':>9} {'total':>9}"
+    print(hdr)
+    print("  " + "-" * (len(hdr) - 2))
+
+    def row(name, ops_u, u, ops_s, s):
+        print(f"  {name[:23]:<23} {ops_u[:23]:<23} {u:>9.4f}  "
+              f"{ops_s[:23]:<23} {s:>9.4f} {u + s:>9.4f}")
+
+    for name, (u, s) in PAPER_COMPUTATION.items():
+        ops_u, ops_s = PAPER_COMPUTATION_OPS.get(name, ("", ""))
+        row(name, ops_u, u, ops_s, s)
+    if prim:
+        ours_u = PAPER_LOGIN_OPS["user"]["Tf"] * prim["Tf"] + PAPER_LOGIN_OPS["user"]["Th"] * prim["Th"]
+        ours_s = PAPER_LOGIN_OPS["server"]["Th"] * prim["Th"]
+        row("Ours (paper op model)", "8Th + Tf", ours_u, "6Th", ours_s)
+    mu, ms_ = summarize(login['user_ms'])['median'], summarize(login['server_ms'])['median']
+    row("Ours (measured)", "", mu, "", ms_)
+    print("  The operation columns are the paper's; our two rows apply the same op model")
+    print("  and the measured end-to-end phase time to this implementation.")
 
     print(f"\nAvatar-to-avatar authentication phase, {len(avatar['initiator_ms'])} runs")
     print(f"  initiator Ui computation: {summarize(avatar['initiator_ms'])['median']:8.3f} ms (median)")

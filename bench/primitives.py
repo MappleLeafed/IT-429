@@ -18,7 +18,8 @@ import argparse
 import hashlib
 import os
 
-from common import PAPER_PRIMITIVES, machine_info, save_json, time_ms
+from common import (PAPER_DEVICES, PAPER_PRIMITIVES, local_device, machine_info,
+                    save_json, time_ms)
 
 from biometric_sim import create_biometric_template, rescan_biometric
 from crypto_utils import ECCurveSim, Gen_BIO, Rep_BIO, asym_DEC, asym_ENC, h, sym_DEC, sym_ENC
@@ -113,6 +114,14 @@ if __name__ == '__main__':
     paper_style = measure(10)
     stable = measure(args.iterations)
 
+    print("Table III -- device parameters")
+    print(f"  {'device':<26} {'operating system':<22} {'CPU':<36} {'memory':>8}")
+    for name, d in PAPER_DEVICES.items():
+        print(f"  {(name + ' [paper]')[:26]:<26} {d['os'][:22]:<22} {d['cpu'][:36]:<36} {d['memory']:>8}")
+    here = local_device()
+    print(f"  {(args.label + ' [ours]')[:26]:<26} {here['os'][:22]:<22} "
+          f"{here['cpu'][:36]:<36} {here['memory']:>8}")
+    print()
     print(f"Table IV -- primitive execution time (ms) on {args.label}")
     print(f"{'op':<13}{'description':<40}{'10 runs':>11}{f'{args.iterations} runs':>12}"
           f"{'paper user':>12}{'paper srv':>11}")
@@ -127,6 +136,7 @@ if __name__ == '__main__':
           f"{PAPER_PRIMITIVES['Tbp']['user']:>12.4f}{PAPER_PRIMITIVES['Tbp']['server']:>11.4f}")
 
     path = save_json(f"primitives_{args.label}.json", {
-        "label": args.label, "machine": machine_info(), "iterations": args.iterations,
+        "label": args.label, "machine": machine_info(), "device": local_device(),
+        "iterations": args.iterations,
         "ms_10_runs": paper_style, "ms": stable})
     print(f"\nSaved {os.path.relpath(path)}")
