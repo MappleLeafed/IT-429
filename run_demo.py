@@ -47,7 +47,10 @@ def free(port):
 
 
 def spawn(args, name):
-    p = subprocess.Popen([sys.executable] + args, cwd=ROOT)
+    # Windows consoles often default to a legacy code page; force UTF-8 so the
+    # protocol trace prints cleanly without the user setting PYTHONIOENCODING.
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    p = subprocess.Popen([sys.executable] + args, cwd=ROOT, env=env)
     procs.append((name, p))
     return p
 
