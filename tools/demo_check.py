@@ -8,12 +8,18 @@ the protocol itself; this covers the web layer around it.
 
     python tools/demo_check.py
 """
-import json, os, shutil, signal, subprocess, sys, tempfile, time
+import json, os, shutil, signal, socket, subprocess, sys, tempfile, time
 import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = tempfile.mkdtemp(prefix="metaverse_demo_check_")   # throwaway state and logs
 S = requests.Session(); S.trust_env = False
+# Own ports, so it never talks to a demo you are running on 5000/5101/5102
+SP, AP, BP = 5700, 5701, 5702
+for _port in (SP, AP, BP):
+    with socket.socket() as _s:
+        if _s.connect_ex(("127.0.0.1", _port)) == 0:
+            sys.exit(f"Port {_port} is in use; stop whatever is running there first.")
 procs = []
 
 
@@ -56,54 +62,54 @@ def show(tag, trace, levels=("phase", "success", "error"), n=99):
 ok = True
 try:
     shutil.rmtree(DATA, ignore_errors=True); os.makedirs(DATA, exist_ok=True)
-    spawn(["src/server.py", "--port", "5000"], "srv.log")
-    wait("http://127.0.0.1:5000/api/ping", "scenario server")
-    spawn(["src/device_app.py", "--profile", "alice", "--port", "5101",
-           "--server", "127.0.0.1:5000", "--data-dir", DATA], "alice.log")
-    spawn(["src/device_app.py", "--profile", "bob", "--port", "5102",
-           "--server", "127.0.0.1:5000", "--data-dir", DATA], "bob.log")
-    wait("http://127.0.0.1:5101/api/health", "alice device")
-    wait("http://127.0.0.1:5102/api/health", "bob device")
+    spawn(["src/server.py", "--port", str(SP)], "srv.log")
+    wait(f"http://127.0.0.1:{SP}/api/ping", "scenario server")
+    spawn(["src/device_app.py", "--profile", "alice", "--port", str(AP),
+           "--server", f"127.0.0.1:{SP}", "--data-dir", DATA], "alice.log")
+    spawn(["src/device_app.py", "--profile", "bob", "--port", str(BP),
+           "--server", f"127.0.0.1:{SP}", "--data-dir", DATA], "bob.log")
+    wait(f"http://127.0.0.1:{AP}/api/health", "alice device")
+    wait(f"http://127.0.0.1:{BP}/api/health", "bob device")
     print("[1] all three processes up")
 
-    r = post(5101, "/api/register", {"id": "alice", "pw": "pa", "avatar": "AvtA",
+    r = post(AP, "/api/register", {"id": "alice", "pw": "pa", "avatar": "AvtA",
                                      "avatar_seed": 77, "bio_seed": 1})
     assert r["ok"], "alice registration failed"
-    r2 = post(5102, "/api/register", {"id": "bob", "pw": "pb", "avatar": "AvtB",
+    r2 = post(BP, "/api/register", {"id": "bob", "pw": "pb", "avatar": "AvtB",
                                       "avatar_seed": 4, "bio_seed": 2})
     assert r2["ok"], "bob registration failed"
     print("[2] both registered")
     show("alice", r["trace"])
 
-    la = post(5101, "/api/login", {"id": "alice", "pw": "pa"})
-    lb = post(5102, "/api/login", {"id": "bob", "pw": "pb"})
+    la = post(AP, "/api/login", {"id": "alice", "pw": "pa"})
+    lb = post(BP, "/api/login", {"id": "bob", "pw": "pb"})
     assert la["ok"] and lb["ok"], "login failed"
     print(f"[3] both logged in  SK_alice={la['state']['SK'][:20]}…  SK_bob={lb['state']['SK'][:20]}…")
     assert la["state"]["SK"] != lb["state"]["SK"], "session keys must differ per user"
 
-    bad = post(5101, "/api/login", {"id": "alice", "pw": "WRONG"})
+    bad = post(AP, "/api/login", {"id": "alice", "pw": "WRONG"})
     assert not bad["ok"], "wrong password must be refused"
     print("[4] wrong password refused on the device:")
     show("alice", bad["trace"], levels=("error",))
-    imp = post(5101, "/api/login", {"id": "alice", "pw": "pa", "bio_seed": 999})
+    imp = post(AP, "/api/login", {"id": "alice", "pw": "pa", "bio_seed": 999})
     assert not imp["ok"], "impostor face must be refused"
     print("[5] impostor face refused:")
     show("alice", imp["trace"], levels=("error",))
 
-    post(5101, "/api/login", {"id": "alice", "pw": "pa"})   # re-unlock after the failures
+    post(AP, "/api/login", {"id": "alice", "pw": "pa"})   # re-unlock after the failures
 
     print("[6] avatar-to-avatar authentication…")
     # Signed-in devices stay in the scene and answer requests on their own
-    post(5102, "/api/interact", {"mode": "listen"})
-    post(5101, "/api/interact", {"mode": "peer", "peer": "AvtB"})
+    post(BP, "/api/interact", {"mode": "listen"})
+    post(AP, "/api/interact", {"mode": "peer", "peer": "AvtB"})
     done = lambda s: s["interact"] and s["interact"]["status"] in ("success", "failed")
     end = time.time() + 45
     while time.time() < end:
-        a, b = get(5101, "/api/state"), get(5102, "/api/state")
+        a, b = get(AP, "/api/state"), get(BP, "/api/state")
         if done(a) and done(b):
             break
         time.sleep(0.6)
-    a, b = get(5101, "/api/state"), get(5102, "/api/state")
+    a, b = get(AP, "/api/state"), get(BP, "/api/state")
     ia, ib = a["interact"], b["interact"]
     print(f"   alice: {ia}")
     print(f"   bob  : {ib}")
@@ -112,43 +118,58 @@ try:
     assert ia["SK_ij"] == ib["SK_ij"], "SK_ij mismatch!"
     print(f"[7] SK_ij AGREED: {ia['SK_ij'][:32]}…")
 
-    obs = get(5000, "/api/observer")
+    obs = get(SP, "/api/observer")
     print(f"[8] observer: {len(obs['blockchain'])} ledger entries, "
           f"{len(obs['server_db'])} server records, {len(obs['events'])} wire events")
     print(f"    server stores per user: {obs['server_fields']}")
     leaked = [f for f in obs["server_fields"] if f in obs["never_stored"]]
     assert not leaked, f"server is storing secrets: {leaked}"
     print(f"    never on the server: {obs['never_stored']}  -> confirmed absent")
-    svg = S.get("http://127.0.0.1:5101/api/avatar.svg?uid=t", timeout=10).text
+    svg = S.get(f"http://127.0.0.1:{AP}/api/avatar.svg?uid=t", timeout=10).text
     assert svg.startswith("<svg") and len(svg) > 600, "avatar render broken"
     print(f"[9] avatar SVG renders ({len(svg)} bytes)")
 
-    console = S.get("http://127.0.0.1:5000/", timeout=10).text
+    console = S.get(f"http://127.0.0.1:{SP}/", timeout=10).text
     assert "Protocol flow" in console and "attack" in console.lower(), "console page broken"
     print(f"[10] console page served ({len(console)} bytes)")
 
     print("[11] attacks:")
     for kind, body in [("clone", {}), ("tamper", {}), ("stale", {}), ("notify", {}),
                        ("replay", {"device": "alice"})]:
-        r = post(5000, f"/api/attack/{kind}", body)
+        r = post(SP, f"/api/attack/{kind}", body)
         v = r.get("verdict", r.get("error"))
         print(f"    {kind:<9} -> {v}   ({r.get('server_said','')[:52]})")
         assert v == "blocked", f"attack '{kind}' was NOT blocked: {r}"
 
     # Deepfake: put both avatars in the scene, forge one, then authenticate against it.
-    df = post(5000, "/api/attack/deepfake", {"avt": "AvtB", "rel_error": 0.01})
+    df = post(SP, "/api/attack/deepfake", {"avt": "AvtB", "rel_error": 0.01})
     print(f"    deepfake  -> {df['bytes_differing']}/{df['bytes_total']} appearance bytes differ")
     assert df["bytes_differing"] > 0
-    post(5101, "/api/interact", {"mode": "peer", "peer": "AvtB"})
+    post(AP, "/api/interact", {"mode": "peer", "peer": "AvtB"})
     end = time.time() + 45
     while time.time() < end:
-        s = get(5101, "/api/state")
+        s = get(AP, "/api/state")
         if not s["busy"] and done(s):
             break
         time.sleep(0.6)
-    res = get(5101, "/api/state")["interact"]
+    res = get(AP, "/api/state")["interact"]
     print(f"    authentication against the deepfake -> {res['status']}: {res.get('error','')[:60]}")
     assert res["status"] == "failed", "a deepfaked avatar was accepted!"
+
+    # Perfect copy + intercepted messages: the look is genuine, the secrets are not
+    time.sleep(1.5)                       # let Bob's device restore its genuine avatar
+    tk = post(SP, "/api/attack/takeover", {"avt": "AvtB"})
+    assert tk.get("verdict") == "armed", f"takeover not armed: {tk}"
+    post(AP, "/api/interact", {"mode": "peer", "peer": "AvtB"})
+    end = time.time() + 45
+    while time.time() < end:
+        s = get(AP, "/api/state")
+        if not s["busy"] and done(s) and s["interact"].get("n", 0) >= 3:
+            break
+        time.sleep(0.6)
+    res = get(AP, "/api/state")["interact"]
+    print(f"    perfect-copy takeover -> {res['status']}: {res.get('error','')[:60]}")
+    assert res["status"] == "failed", "a perfect-copy impostor was accepted!"
     print("\nALL CHECKS PASSED")
 except AssertionError as e:
     ok = False; print(f"\nFAILED: {e}")

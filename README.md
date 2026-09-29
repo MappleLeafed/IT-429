@@ -197,7 +197,7 @@ Phones on the same network can open the device pages with laptop B's IP.
 
 ### Presenting
 
-Press **▶ Presenter** on the console. A bar walks through nine steps (arrow keys
+Press **▶ Presenter** on the console. A bar walks through ten steps (arrow keys
 move between them) and ticks each one off when it happens:
 
 1. Meet the cast &mdash; both devices online.
@@ -213,7 +213,12 @@ move between them) and ticks each one off when it happens:
 8. **Deepfake** Bob, then authenticate with him again: the forgery looks identical but
    its appearance bytes differ, so `FI' ≠ FI` and Alice rejects him. Bob's device then
    restores his genuine avatar.
-9. Wrap-up.
+9. **Perfect-copy takeover**: *Take over with a perfect copy* on Bob, then verify him
+   again. His look is byte-for-byte identical and the attacker answers every message
+   meant for him &mdash; but without Bob's secrets it can only guess the final proof, so
+   Alice rejects it. (The deepfake menu's *pixel-perfect (look only)* option passes on
+   purpose: only the look is copied and the real Bob still answers.)
+10. Wrap-up.
 
 Playback speed (½× / 1× / 3×) is in the console's flow panel; **Clear** empties it.
 

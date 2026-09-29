@@ -5,6 +5,7 @@ import time
 import json
 import logging
 import os
+import queue
 import socket
 import threading
 from flask import Flask, g, jsonify, request, render_template, Response
@@ -291,7 +292,15 @@ mail_arrived = threading.Condition(state_lock)   # wakes long-polling receivers
 scene = {}       # avt -> avatar config as currently rendered in the scene
 mailboxes = {}   # avt -> list of {"type", "from", "body", "at"}
 
+# Demo attack "takeover": the adversary controls the network, so messages for a
+# hijacked avatar reach the impostor instead (see _impostor below).
+hijacked = {}    # victim avt -> queue.Queue of (msg_type, body)
+
 def deliver(to, msg_type, sender, body):
+    inbox = hijacked.get(to)
+    if inbox is not None:
+        inbox.put((msg_type, body))
+        return
     with state_lock:
         mailboxes.setdefault(to, []).append(
             {"type": msg_type, "from": sender, "body": body, "at": time.time()})
@@ -643,6 +652,27 @@ def attack(kind):
             "verdict": "swapped in scene -- the next authentication against it must fail",
         })
 
+    if kind == 'takeover':
+        # A pixel-perfect copy of the victim's avatar AND control of the network:
+        # the look is identical, but the impostor does not hold the victim's secrets.
+        avt = body.get('avt')
+        with state_lock:
+            in_scene = avt in scene
+        record = find_record_by_avatar(load_db(), avt) if avt else None
+        if not in_scene or record is None:
+            return jsonify({"error": f"{avt} is not in the scene"}), 400
+        if avt in hijacked:
+            return jsonify({"error": f"{avt} is already taken over"}), 400
+        hid = next(k for k, rec in load_db().items() if rec["avt_i"] == avt)
+        hijacked[avt] = queue.Queue()
+        demo_events.emit("attack", "V", demo_events.ATTACKER, title="Perfect-copy takeover",
+                         note=f"identical {avt} in the scene + messages for {avt} rerouted to the attacker",
+                         victim=avt, impostor=True, plain="Perfect-copy takeover",
+                         explain=f"an identical {avt}, and the attacker now answers {avt}'s messages")
+        threading.Thread(target=_impostor, args=(avt, hid), daemon=True).start()
+        return jsonify({"kind": kind, "avt": avt, "verdict": "armed",
+                        "message": f"Now verify {avt} from another device"})
+
     if kind == 'replay':
         # Proxied to the victim's device agent, which holds the exact bytes it
         # last put on the wire. Only devices that announced themselves to this
@@ -664,6 +694,80 @@ def attack(kind):
         return jsonify(dict(data, kind='replay'))
 
     return jsonify({"error": f"unknown attack '{kind}'"}), 404
+
+
+def _impostor(victim, victim_hid, patience=90):
+    """
+    Answers one avatar-authentication attempt in place of `victim`.
+
+    It can do everything a network attacker can: read the request, capture the
+    requester's appearance, look up public keys, and send messages "from" the
+    victim. What it cannot do is open D3 (sealed under the victim's session key)
+    or compute D6 = D5 * sk_victim, so its step-5 proof is a guess.
+    """
+    inbox = hijacked[victim]
+    ATT = demo_events.ATTACKER
+    try:
+        deadline = time.time() + patience
+        request_msg = None
+        while time.time() < deadline:
+            try:
+                msg_type, body = inbox.get(timeout=1)
+            except queue.Empty:
+                continue
+            if msg_type == "request":
+                request_msg = body
+                break
+        if request_msg is None:
+            return
+        peer = request_msg["avt_i"]
+        demo_events.emit("note", "V", ATT, title=f"Intercepted {peer}'s request to {victim}",
+                         note="the real " + victim + " never sees it",
+                         plain=f"Grabbed {peer}'s message", explain=f"the real {victim} never sees it")
+
+        # Step 3, as the victim: capture the requester and reply
+        with state_lock:
+            peer_cfg = scene.get(peer)
+        img_peer = capture_appearance(AvatarConfig.from_dict(peer_cfg)) if peer_cfg else os.urandom(24)
+        deliver(peer, "reply", victim, {"Img_i": img_peer.hex(), "HID_j": victim_hid, "avt_j": victim})
+        demo_events.emit("msg", "V", ATT, peer, "3 · Counterpart's capture", ["Img_i", "HID_j", "avt_j"],
+                         via="public channel", note=f"posing as {victim}",
+                         plain=f"3 · Replies as {victim}", explain=f"pretending to be {victim}")
+
+        # Step 5, as the victim: no sk_victim, no D3 key -> the proof is a guess
+        auth1 = None
+        while time.time() < deadline:
+            try:
+                msg_type, body = inbox.get(timeout=1)
+            except queue.Empty:
+                continue
+            if msg_type == "auth1":
+                auth1 = body
+                break
+        if auth1 is None:
+            return
+        demo_events.emit("note", "V", ATT, title=f"Cannot open D3 or compute D6",
+                         note=f"needs {victim}'s session key and private key",
+                         plain="Stuck: no secrets", explain=f"can't open {victim}'s sealed fingerprint or finish the key exchange")
+        peer_hid = next((k for k, rec in load_db().items() if rec["avt_i"] == peer), None)
+        pk_peer = ECCurveSim.deserialize_public_key(blockchain.retrieve(peer_hid))
+        x7 = ECCurveSim.generate_private_key()
+        D7 = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(x7))
+        D8 = ECCurveSim.derive_shared_secret(x7, pk_peer)
+        guessed_D6 = os.urandom(32)
+        guessed_FI = h(bytes.fromhex(request_msg["Img_j"]), os.urandom(NONCE_LEN))
+        SK_guess = h(guessed_D6, D8)
+        T5 = str(time.time())
+        MS6 = h(peer, D8, SK_guess, guessed_FI, T5)
+        deliver(peer, "auth2", victim, {"D7": D7.hex(), "MS6": MS6.hex(), "T5": T5})
+        demo_events.emit("msg", "V", ATT, peer, "5 · Prove first image", ["D7", "MS6", "T5"],
+                         via="public channel", note=f"posing as {victim} — MS6 is a guess",
+                         plain=f"5 · Fake proof as {victim}", explain="a guess — it doesn't have the secrets")
+    finally:
+        hijacked.pop(victim, None)
+        demo_events.emit("attack", "V", ATT, title="Takeover over", note=f"messages flow to the real {victim} again",
+                         victim=victim, released=True, plain="Takeover over",
+                         explain=f"messages reach the real {victim} again")
 
 
 ATTACK_TITLES = {

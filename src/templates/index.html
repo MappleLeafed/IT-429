@@ -161,6 +161,7 @@
   .ab:disabled{opacity:.45;cursor:not-allowed}
   .atk .wide{grid-column:1/-1;display:flex;gap:8px;align-items:stretch}
   .atk .wide .ab{flex:1}
+  .atk select{max-width:150px}
   select{background:#0b111d;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font:inherit;font-size:12px}
   .tabs{display:flex;gap:6px;padding:10px 16px 0}
   .tabs button{background:transparent;border:1px solid var(--line);color:var(--ink2);border-radius:8px;padding:4px 10px;font-size:11.5px}
@@ -258,7 +259,9 @@
           <select id="rpdev" title="whose login to replay"></select></div>
         <div class="wide"><button class="ab" data-atk="deepfake"><b>Deepfake an avatar</b><span data-plain="swap in a look-alike" data-paper="GAN reconstruction in the scene">swap in a look-alike</span></button>
           <div style="display:flex;flex-direction:column;gap:6px"><select id="dfavt"></select>
-            <select id="dferr"><option value="0.01">close copy (1% off)</option><option value="0.001">very close (0.1% off)</option><option value="0">pixel-perfect copy</option></select></div></div>
+            <select id="dferr"><option value="0.01">close copy (1% off)</option><option value="0.001">very close (0.1% off)</option><option value="0" title="Only the look is copied; the real avatar still answers, so this one passes">pixel-perfect (look only)</option></select></div></div>
+        <div class="wide"><button class="ab" data-atk="takeover"><b>Take over with a perfect copy</b><span data-plain="identical look + steal their messages" data-paper="perfect Img clone + Dolev-Yao interception">identical look + steal their messages</span></button>
+          <select id="toavt" title="who to impersonate"></select></div>
       </div>
     </section>
 
@@ -296,7 +299,7 @@ const REASONS = [
   [/already anchored/i, 'that identity is already on the blockchain'],
   [/Integrity Check/i, 'wrong password or face'],
   [/Fuzzy Extractor/i, "face scan didn't match"],
-  [/MS[56] mismatch/i, "doesn't match its registered look"],
+  [/MS[56] mismatch/i, "couldn't prove it's the registered avatar"],
   [/Timed out/i, 'the other avatar did not answer'],
   [/not visible in the scene/i, 'that avatar is not in the scene'],
 ];
@@ -475,7 +478,7 @@ function pump(){
 const outcomes = {};   // fp -> [events]
 function react(ev){
   setPhase(ev.phase);
-  if (ev.kind === 'attack' && ev.victim){ forged.add(ev.victim); paintScene(); }
+  if (ev.kind === 'attack' && ev.victim) markVictim(ev);
   if (ev.kind === 'scene' && ev.title === 'genuine avatar restored'){ forged.delete(ev.from); paintScene(); }
   if (ev.kind === 'attack_result'){
     toast(ev.ok ? 'ok' : 'bad', `${ev.ok ? '🛡 Blocked' : '⚠ Got through'} · ${ev.title}`, plainReason(ev.note));
@@ -523,7 +526,25 @@ function showKeyOverlay(pair){
     <div class="fps"><span>${esc(a.fp)}</span><span>=</span><span>${esc(b.fp)}</span></div>`, 'gold', 7000);
   confetti();
 }
+function showTakeover(avt){
+  overlay(`<div class="sm">${paper ? 'Perfect Img clone + Dolev-Yao interception' : 'The attacker made a perfect copy'}</div>
+    <div class="big" style="color:var(--bad)">The attacker now plays ${esc(avt)}</div>
+    <div class="duo"><figure>${avImg(avt, 'tg')}<figcaption>${esc(avt)} in the scene — pixel-perfect</figcaption></figure></div>
+    <div class="sm">The look is identical, byte for byte, and every message meant for ${esc(avt)} now goes to the attacker instead.
+      What the attacker <b>doesn't</b> have is ${esc(avt)}'s secrets${paper ? ' (x3, SK_j, sk_j)' : ''}.</div>
+    <div class="sm" style="margin-top:12px">Now verify ${esc(avt)} from another device.</div>
+    <button class="go" onclick="closeOvl()">Got it</button>`, 'bad', 0);
+}
 function showRejectOverlay(ev){
+  if (Date.now() - (takenOver[ev.to] || 0) < 120000){
+    overlay(`<div class="sm">${paper ? 'Phase IV-D · impersonation with a perfect clone' : 'Impersonation attempt'}</div><div class="big">✖ Impostor rejected</div>
+      <div class="duo"><figure>${avImg(ev.from, 'ra')}<figcaption>${esc(ev.from)} (verifier)</figcaption></figure>
+        <div class="mid">⛔</div><figure>${avImg(ev.to, 'rb')}<figcaption>"${esc(ev.to)}" — a perfect copy</figcaption></figure></div>
+      <div class="sm"><b style="color:var(--bad)">The look was perfect — but that isn't enough.</b></div>
+      <div class="sm" style="margin-top:8px">${paper ? `The impostor cannot open D3 (sealed under SK_j) or compute D6 = D5 · sk_j, so its MS6 is a guess and fails.`
+        : `To pass as ${esc(ev.to)} you also need ${esc(ev.to)}'s secrets, which never left the real ${esc(ev.to)}'s device and the server. The attacker could only guess the final proof.`}</div>`, 'bad', 10000);
+    return;
+  }
   overlay(`<div class="sm">${paper ? 'Phase IV-D · impersonation attempt' : 'Impersonation attempt'}</div><div class="big">✖ Authentication rejected</div>
     <div class="duo"><figure>${avImg(ev.from, 'ra')}<figcaption>${esc(ev.from)} (verifier)</figcaption></figure>
       <div class="mid">⛔</div><figure>${avImg(ev.to, 'rb')}<figcaption>${esc(ev.to)} as seen in the scene</figcaption></figure></div>
@@ -540,6 +561,15 @@ function showDeepfake(d){
     <div class="hex"><span class="k">${paper ? 'Img' : 'real'}</span>${esc(d.Img_genuine)}<br><span class="k">${paper ? "Img'" : 'fake'}</span>${diff(d.Img_genuine, d.Img_forged)}</div>
     <div class="sm" style="margin-top:12px">Now try to verify ${esc(d.avt)} from another device — it should be rejected.</div>
     <button class="go" onclick="closeOvl()">Got it</button>`, 'bad', 0);
+}
+
+/* ================= attack victims ================= */
+const impostor = new Set(), takenOver = {};   // avt -> time the last takeover started
+function markVictim(ev, quiet){
+  if (ev.released) impostor.delete(ev.victim);
+  else if (ev.impostor){ impostor.add(ev.victim); takenOver[ev.victim] = Date.now(); }
+  else forged.add(ev.victim);
+  if (!quiet) paintScene();
 }
 
 /* ================= confetti ================= */
@@ -579,19 +609,22 @@ function paintScene(){
   const box = $('#scene');
   if (!names.length){ box.innerHTML = '<div class="empty" style="padding:30px 0">Nobody in the scene yet.</div>'; }
   else {
-    const sig = names.map(n => n + (forged.has(n) ? 'F' : '') + (Date.now() - (verified[n] || 0) < 20000 ? 'V' : '') + JSON.stringify(sceneNow[n]).length).join('|');
+    const sig = names.map(n => n + (forged.has(n) ? 'F' : '') + (impostor.has(n) ? 'I' : '') + (Date.now() - (verified[n] || 0) < 20000 ? 'V' : '') + JSON.stringify(sceneNow[n]).length).join('|');
     if (box.dataset.sig !== sig){
       box.dataset.sig = sig;
       box.innerHTML = names.map(n => {
-        const f = forged.has(n), v = !f && Date.now() - (verified[n] || 0) < 20000;
-        return `<div class="who ${f ? 'fake' : v ? 'ok' : ''}">${f ? '<div class="bdg">DEEPFAKE</div>' : v ? '<div class="bdg">✔ VERIFIED</div>' : ''}
+        const f = forged.has(n), im = impostor.has(n), v = !f && !im && Date.now() - (verified[n] || 0) < 20000;
+        const badge = f ? 'DEEPFAKE' : im ? 'IMPOSTOR IN CONTROL' : v ? '✔ VERIFIED' : '';
+        return `<div class="who ${f || im ? 'fake' : v ? 'ok' : ''}">${badge ? `<div class="bdg">${badge}</div>` : ''}
           <img src="/api/avatar.svg?avt=${encodeURIComponent(n)}&uid=s${esc(n)}&_=${Date.now()}" alt="${esc(n)}"></div>`;
       }).join('');
     }
   }
-  const sel = $('#dfavt'), cur = sel.value;
-  sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('') || '<option value="">(scene empty)</option>';
-  if (names.includes(cur)) sel.value = cur;
+  for (const id of ['#dfavt', '#toavt']){
+    const sel = $(id), cur = sel.value;
+    sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('') || '<option value="">(scene empty)</option>';
+    if (names.includes(cur)) sel.value = cur;
+  }
 }
 function paintDevices(){
   const sel = $('#rpdev'), cur = sel.value;
@@ -625,11 +658,13 @@ document.querySelectorAll('[data-atk]').forEach(b => b.onclick = async () => {
   const kind = b.dataset.atk, body = {};
   if (kind === 'deepfake'){ body.avt = $('#dfavt').value; body.rel_error = $('#dferr').value; }
   if (kind === 'replay') body.device = $('#rpdev').value;
+  if (kind === 'takeover') body.avt = $('#toavt').value;
   b.disabled = true;
   try {
     const d = await (await fetch('/api/attack/' + kind, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
     if (d.error) toast('bad', 'Could not run attack', d.error);
     else if (kind === 'deepfake') showDeepfake(d);
+    else if (kind === 'takeover') showTakeover(d.avt);
   } catch (e){ toast('bad', 'Attack failed', String(e)); }
   b.disabled = false;
 });
@@ -638,7 +673,7 @@ document.querySelectorAll('[data-atk]').forEach(b => b.onclick = async () => {
 // History that happened before this page was opened: draw it instantly, without overlays
 function catchUp(ev){
   ensureLanes(ev); played.push(ev); draw(ev, false); setPhase(ev.phase);
-  if (ev.kind === 'attack' && ev.victim) forged.add(ev.victim);
+  if (ev.kind === 'attack' && ev.victim) markVictim(ev, true);
   if (ev.kind === 'scene' && ev.title === 'genuine avatar restored') forged.delete(ev.from);
   if (ev.kind === 'outcome' && ev.ok) (outcomes[ev.fp] = outcomes[ev.fp] || []).push(ev);
 }
@@ -695,7 +730,9 @@ const STEPS = [
    hl: '#pAttack', done: () => count(e => e.kind === 'attack_result') >= 3},
   {t: 'The deepfake', d: 'Deepfake Bob, then verify him again from Alice\'s device. The copy looks identical, but its details don\'t match what was registered — rejected.',
    hl: '#pAttack', done: () => allEvents.some(e => e.kind === 'outcome' && !e.ok)},
-  {t: 'That\'s the scheme', d: 'Private logins, avatar fingerprints that never leave the server, avatars that verify each other with a fresh secret key — and impersonation, replay and deepfakes all stopped.',
+  {t: 'Even a perfect copy fails', d: 'Take over Bob with a perfect copy, then verify him from Alice\'s device. The look is identical and the attacker answers for Bob — but without Bob\'s secrets it can\'t finish the proof.',
+   hl: '#pAttack', done: () => allEvents.some(e => e.kind === 'outcome' && !e.ok && takenOver[e.to])},
+  {t: 'That\'s the scheme', d: 'Private logins, avatar fingerprints that never leave the server, avatars that verify each other with a fresh secret key — and impersonation, replay, deepfakes and even perfect copies all stopped.',
    done: null},
 ];
 let pIdx = 0, presenting = false;

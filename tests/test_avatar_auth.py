@@ -115,3 +115,22 @@ def test_missing_peer_fails_cleanly(make_user):
 def test_interact_requires_exactly_one_role(make_user):
     alice = make_user()
     assert not client.run_interact(alice.interact_args())
+
+
+def test_perfect_copy_takeover_is_rejected(make_user, live_server):
+    """
+    Demo attack 'takeover': the victim's look in the scene is byte-for-byte
+    genuine and the attacker receives every message meant for the victim.
+    Without the victim's secrets its step-5 proof is a guess, so it fails.
+    """
+    alice, bob = make_user(), make_user()
+    assert bob.login()
+    bob_avatar = client.load_client_db()[bob.profile]["avatar"]
+    requests.put(f"http://{live_server}/api/scene/{bob.avt}", json=bob_avatar)   # pixel-perfect
+    armed = requests.post(f"http://{live_server}/api/attack/takeover", json={"avt": bob.avt}).json()
+    assert armed["verdict"] == "armed"
+
+    assert not client.run_interact(alice.interact_args('--peer', bob.avt))
+    # The real Bob never saw the request: the attacker intercepted it
+    r = requests.get(f"http://{live_server}/api/channel/recv", params={"to": bob.avt, "type": "request", "since": 0})
+    assert r.status_code == 204
