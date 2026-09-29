@@ -42,6 +42,13 @@ src/
   server.py            Scenario Server SS_j (Flask)
   mobile_client_sim.py user device SD_i (CLI)
   reset_state.py       wipe databases, ledger and server keys
+  device_app.py        demo: one user's device (web UI over mobile_client_sim)
+  demo_events.py       demo: turns server traffic into animated protocol events
+  avatar_render.py     demo: draws avatars as SVG
+  serve.py             runs the web apps (waitress, keep-alive)
+  templates/           console (index.html) and device page (device.html)
+run_demo.py            starts the demo (one laptop, or --role server / devices)
+tools/demo_check.py    headless end-to-end check of the demo
 tests/                 pytest suite (45 tests: primitives, every phase, attack cases)
 bench/                 Section VI evaluation scripts
 eval/biometric_roc.py  fuzzy-extractor FRR/FAR calibration
@@ -151,14 +158,16 @@ it needs the same credentials as `login`.
 
 ## Running the demo
 
-The demo needs no VR hardware. The laptop is the scenario server SS_j and each
-user's phone (or a second browser window) is their smart device SD_i.
+A browser demo of the whole paper: a **live console** for the scenario server
+that animates every protocol message as it happens (the paper's Figs. 2-4), and
+a **device page** per user that plays the role of their phone or headset. No VR
+hardware needed.
+
+### One laptop
 
 ```bash
-venv\\Scripts\\python run_demo.py --fresh
+venv\Scripts\python run_demo.py --fresh
 ```
-
-That starts three processes and prints their URLs:
 
 | Open | What it is |
 |---|---|
@@ -166,39 +175,60 @@ That starts three processes and prints their URLs:
 | `http://127.0.0.1:5101` | Alice's device |
 | `http://127.0.0.1:5102` | Bob's device |
 
-On a phone sharing the same Wi-Fi, replace `127.0.0.1` with the LAN IP the
-launcher prints. Allow Python through the firewall when Windows asks.
+### Two laptops on the same Wi-Fi or hotspot
+
+**Laptop A** (server + console):
+
+```bash
+venv\Scripts\python run_demo.py --role server --fresh
+```
+
+It prints its LAN IP and the exact command for laptop B. **Laptop B** (the users' devices):
+
+```bash
+venv\Scripts\python run_demo.py --role devices --server <laptop A's IP> --fresh
+```
+
+Open the console on laptop A and the two device pages on laptop B. Allow Python
+through Windows Firewall on **both** laptops when asked (tick *Private and
+Public*; hotspots usually count as Public) &mdash; laptop A needs it for the
+devices to connect, laptop B for the console's replay attack to reach a device.
+Phones on the same network can open the device pages with laptop B's IP.
+
+### Presenting
+
+Press **▶ Presenter** on the console. A bar walks through nine steps (arrow keys
+move between them) and ticks each one off when it happens:
+
+1. Meet the cast &mdash; both devices online.
+2. **Register** both users (Fig. 2). Values are prefilled on the device pages.
+   SS_j captures the avatar and anchors `FI_i = h(Img_i ‖ x3)`; only `(HID_i, PK_i)` goes on chain.
+3. **What the server keeps** &mdash; `{avt_i, RID_i, D1, FI_i, x3}`, never a password, face or key.
+4. **Wrong password** on Alice's device &mdash; refused on the device, nothing is sent.
+5. **Log in** both users (Fig. 3). `MSG1` carries no identifier.
+6. **Authenticate**: on Alice's device press *Authenticate* under Bob (Fig. 4). Both
+   derive the same `SK_ij`; the console shows matching key fingerprints.
+7. **Attacks** from the console's attacker toolkit: forged login, stale timestamp,
+   clone registration, forged notification, replayed login &mdash; all blocked.
+8. **Deepfake** Bob, then authenticate with him again: the forgery looks identical but
+   its appearance bytes differ, so `FI' ≠ FI` and Alice rejects him. Bob's device then
+   restores his genuine avatar.
+9. Wrap-up.
+
+Playback speed (½× / 1× / 3×) is in the console's flow panel; **Clear** empties it.
 
 **Why the device is a separate process.** The scheme's central claim is that
-SS_j never learns `ID_i`, `PW_i`, `BIO_i`, `r_i` or `sk_i`. If the browser
-posted credentials to the Flask server and let it do the client-side maths,
-that claim would be false in the demo even though it holds in the protocol. So
-each device agent runs on its own, with its own data directory, and calls the
-same `mobile_client_sim` functions the CLI uses &mdash; no cryptography is
-reimplemented for the web, and the console's "what this server stores" panel
-can be checked against the paper.
-
-### A demo that follows the paper
-
-1. **Register** both users (Phase IV-B). Shuffle the avatar design; the server
-   captures `Img_i` and anchors `FI_i = h(Img_i ‖ x3)`.
-2. On the console, show **what the server stores** &mdash; `{avt_i, RID_i, D1,
-   FI_i, x3}` &mdash; and the **ledger**, which holds only `(HID_i, PK_i)`.
-3. **Log in** (Phase IV-C). Try a wrong password or someone else's face seed:
-   the device refuses before anything reaches the network.
-4. Log in twice and compare the two `MS1` values on the console &mdash; nothing
-   links them to the same user.
-5. **Avatar authentication** (Phase IV-D). One device waits, the other starts.
-   Both print the same `SK_ij`.
-6. **Attacks**, from the console. Clone registration, tampered login, stale
-   timestamp, forged notification and a replayed login are all refused. Then
-   deepfake an avatar and run the authentication again: the appearance bytes
-   differ, so `FI'_i` no longer matches and the peer is rejected.
+SS_j never learns `ID_i`, `PW_i`, `BIO_i`, `r_i` or `sk_i`. So each device agent
+runs on its own, with its own data directory, and calls the same
+`mobile_client_sim` functions the CLI uses &mdash; no cryptography is
+reimplemented for the web. Devices report only what the server cannot see for
+itself (a login refused locally, and the authentication outcome with a
+*fingerprint* of `SK_ij`, never the key), so the console can show it.
 
 ### Checking the demo still works
 
 ```bash
-venv\\Scripts\\python tools\\demo_check.py
+venv\Scripts\python tools\demo_check.py
 ```
 
 Runs all of the above headlessly and exits non-zero on the first failure.

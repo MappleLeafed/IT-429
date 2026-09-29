@@ -8,17 +8,17 @@ the protocol itself; this covers the web layer around it.
 
     python tools/demo_check.py
 """
-import json, os, shutil, signal, subprocess, sys, time
+import json, os, shutil, signal, subprocess, sys, tempfile, time
 import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(os.path.expanduser("~"), "demo_data")
+DATA = tempfile.mkdtemp(prefix="metaverse_demo_check_")   # throwaway state and logs
 S = requests.Session(); S.trust_env = False
 procs = []
 
 
 def spawn(args, log):
-    f = open(log, "w")
+    f = open(os.path.join(DATA, log), "w")
     env = dict(os.environ, METAVERSE_AUTH_DATA_DIR=DATA)
     kw = {"start_new_session": True} if os.name != "nt" else {}
     p = subprocess.Popen([sys.executable] + args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
@@ -56,12 +56,12 @@ def show(tag, trace, levels=("phase", "success", "error"), n=99):
 ok = True
 try:
     shutil.rmtree(DATA, ignore_errors=True); os.makedirs(DATA, exist_ok=True)
-    spawn(["src/server.py", "--port", "5000"], "/tmp/srv.log")
+    spawn(["src/server.py", "--port", "5000"], "srv.log")
     wait("http://127.0.0.1:5000/api/ping", "scenario server")
     spawn(["src/device_app.py", "--profile", "alice", "--port", "5101",
-           "--server", "127.0.0.1:5000", "--data-dir", DATA], "/tmp/alice.log")
+           "--server", "127.0.0.1:5000", "--data-dir", DATA], "alice.log")
     spawn(["src/device_app.py", "--profile", "bob", "--port", "5102",
-           "--server", "127.0.0.1:5000", "--data-dir", DATA], "/tmp/bob.log")
+           "--server", "127.0.0.1:5000", "--data-dir", DATA], "bob.log")
     wait("http://127.0.0.1:5101/api/health", "alice device")
     wait("http://127.0.0.1:5102/api/health", "bob device")
     print("[1] all three processes up")
@@ -93,13 +93,14 @@ try:
     post(5101, "/api/login", {"id": "alice", "pw": "pa"})   # re-unlock after the failures
 
     print("[6] avatar-to-avatar authentication…")
+    # Signed-in devices stay in the scene and answer requests on their own
     post(5102, "/api/interact", {"mode": "listen"})
-    time.sleep(2.0)
     post(5101, "/api/interact", {"mode": "peer", "peer": "AvtB"})
+    done = lambda s: s["interact"] and s["interact"]["status"] in ("success", "failed")
     end = time.time() + 45
     while time.time() < end:
         a, b = get(5101, "/api/state"), get(5102, "/api/state")
-        if not a["busy"] and not b["busy"]:
+        if done(a) and done(b):
             break
         time.sleep(0.6)
     a, b = get(5101, "/api/state"), get(5102, "/api/state")
@@ -123,27 +124,26 @@ try:
     print(f"[9] avatar SVG renders ({len(svg)} bytes)")
 
     console = S.get("http://127.0.0.1:5000/", timeout=10).text
-    assert "Scenario Server" in console and "attack" in console.lower(), "console page broken"
+    assert "Protocol flow" in console and "attack" in console.lower(), "console page broken"
     print(f"[10] console page served ({len(console)} bytes)")
 
     print("[11] attacks:")
     for kind, body in [("clone", {}), ("tamper", {}), ("stale", {}), ("notify", {}),
-                       ("replay", {"device": "127.0.0.1:5101"})]:
+                       ("replay", {"device": "alice"})]:
         r = post(5000, f"/api/attack/{kind}", body)
         v = r.get("verdict", r.get("error"))
         print(f"    {kind:<9} -> {v}   ({r.get('server_said','')[:52]})")
         assert v == "blocked", f"attack '{kind}' was NOT blocked: {r}"
 
     # Deepfake: put both avatars in the scene, forge one, then authenticate against it.
-    post(5102, "/api/interact", {"mode": "listen"})
-    time.sleep(2.0)
     df = post(5000, "/api/attack/deepfake", {"avt": "AvtB", "rel_error": 0.01})
     print(f"    deepfake  -> {df['bytes_differing']}/{df['bytes_total']} appearance bytes differ")
     assert df["bytes_differing"] > 0
     post(5101, "/api/interact", {"mode": "peer", "peer": "AvtB"})
     end = time.time() + 45
     while time.time() < end:
-        if not get(5101, "/api/state")["busy"]:
+        s = get(5101, "/api/state")
+        if not s["busy"] and done(s):
             break
         time.sleep(0.6)
     res = get(5101, "/api/state")["interact"]

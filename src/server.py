@@ -3,18 +3,22 @@ import collections
 import hmac
 import time
 import json
+import logging
 import os
 import socket
 import threading
-from flask import Flask, jsonify, request, render_template, Response
+from flask import Flask, g, jsonify, request, render_template, Response
 
 from config import SID_J, DEFAULT_PORT, NONCE_LEN, TS_WINDOW, SESSION_TTL, DATA_DIR
 from crypto_utils import ECCurveSim, h, mask, sym_ENC, asym_ENC, generate_random_nonce
 from blockchain_sim import BlockchainSim
 from avatar_sim import AvatarConfig, capture_appearance, forge_appearance
 from avatar_render import render_avatar_svg
+import demo_events
+from serve import serve
 
 app = Flask(__name__)
+app.config['TEMPLATES_AUTO_RELOAD'] = True   # edit the demo pages without restarting
 
 # ---------------------------------------------------------
 # Scenario Server (SS_j) State and DB
@@ -267,6 +271,7 @@ def login():
     MS4_bytes = h(D2, x5, D1, SK_Ui_SSj, T2)
 
     save_session(avt_i, SK_Ui_SSj)
+    g.demo_avt = avt_i       # for the demo console only
     print(f"      Session Key (SK): {SK_Ui_SSj.hex()[:16]}...")
     print("  [SERVER] [*] Login Accepted. Sending response to client.")
     return jsonify({
@@ -282,6 +287,7 @@ def login():
 # channel is a Dolev-Yao network the adversary can read, inject into and
 # replay on. All security comes from the protocol messages themselves.
 state_lock = threading.Lock()
+mail_arrived = threading.Condition(state_lock)   # wakes long-polling receivers
 scene = {}       # avt -> avatar config as currently rendered in the scene
 mailboxes = {}   # avt -> list of {"type", "from", "body", "at"}
 
@@ -289,6 +295,7 @@ def deliver(to, msg_type, sender, body):
     with state_lock:
         mailboxes.setdefault(to, []).append(
             {"type": msg_type, "from": sender, "body": body, "at": time.time()})
+        mail_arrived.notify_all()
 
 @app.route('/api/scene/<avt>', methods=['PUT'])
 def scene_render(avt):
@@ -327,15 +334,24 @@ def channel_send():
 
 @app.route('/api/channel/recv', methods=['GET'])
 def channel_recv():
-    """Pops the oldest message of `type` for `to` that arrived after `since`."""
+    """
+    Pops the oldest message of `type` for `to` that arrived after `since`.
+    With `wait` (seconds, max 10) the request is held open until a message
+    arrives -- long polling, so idle clients do not hammer the server.
+    """
     to, msg_type = request.args.get('to'), request.args.get('type')
     since = float(request.args.get('since', 0))
-    with state_lock:
-        box = mailboxes.get(to, [])
-        for i, msg in enumerate(box):
-            if msg["type"] == msg_type and msg["at"] >= since:
-                return jsonify(box.pop(i))
-    return jsonify({}), 204
+    deadline = time.time() + min(max(float(request.args.get('wait', 0)), 0), 10)
+    with mail_arrived:
+        while True:
+            box = mailboxes.get(to, [])
+            for i, msg in enumerate(box):
+                if msg["type"] == msg_type and msg["at"] >= since:
+                    return jsonify(box.pop(i))
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return jsonify({}), 204
+            mail_arrived.wait(remaining)
 
 @app.route('/api/blockchain/<HID>', methods=['GET'])
 def blockchain_read(HID):
@@ -492,7 +508,10 @@ def observer():
             {"HID": hid, "PK_pem_bits": len(pk.encode()) * 8, "PK": pk}
             for hid, pk in chain.items()
         ],
-        "server_db": [dict(rec, HID_i=hid) for hid, rec in db.items()],
+        # Prefixes only: RID_i and D1 in full would let anyone who can open the
+        # console build a valid login for that user.
+        "server_db": [dict({k: (v if k == "avt_i" else v[:10] + "…") for k, v in rec.items()}, HID_i=hid)
+                      for hid, rec in db.items()],
         "server_fields": server_fields,
         "never_stored": ["ID_i", "PW_i", "BIO_i", "r_i", "sigma_i", "sk_i", "SK_ij"],
         "events": list(WIRE_LOG)[-60:],
@@ -524,21 +543,31 @@ def attack(kind):
 
     Nothing here weakens the server. Every request below goes through the same
     handlers a real attacker would reach; the endpoint only saves the operator
-    from composing the requests by hand during a presentation.
+    from composing the requests by hand during a presentation. Its traffic is
+    labelled X-Demo-Actor: Attacker so the console draws it on its own lane.
     """
     body = request.get_json(force=True, silent=True) or {}
     base = f"http://127.0.0.1:{request.environ.get('SERVER_PORT', DEFAULT_PORT)}"
     import requests as rq
+    as_attacker = {"X-Demo-Actor": demo_events.ATTACKER}
+
+    def announce(title, note):
+        demo_events.emit("attack", "V", demo_events.ATTACKER, title=title, note=note)
 
     def verdict(resp, expect_reject=True):
         rejected = resp.status_code >= 400
-        return jsonify({
+        said = (resp.json().get("error") if resp.headers.get('content-type', '').startswith('application/json')
+                else resp.text)[:300]
+        result = {
             "kind": kind,
             "http_status": resp.status_code,
-            "server_said": (resp.json().get("error") if resp.headers.get('content-type', '').startswith('application/json') else resp.text)[:300],
+            "server_said": said,
             "rejected": rejected,
             "verdict": "blocked" if rejected == expect_reject else "GOT THROUGH",
-        })
+        }
+        demo_events.emit("attack_result", "V", demo_events.ATTACKER, ok=rejected == expect_reject,
+                         title=ATTACK_TITLES.get(kind, kind), note=said, attack=kind)
+        return jsonify(result)
 
     if kind == 'clone':
         # Sybil: register a fresh HID under an avatar name that already exists.
@@ -546,6 +575,7 @@ def attack(kind):
         if not db:
             return jsonify({"error": "Register a user first"}), 400
         victim = next(iter(db.values()))["avt_i"]
+        announce("Clone registration", f"register a second identity under {victim}")
         sk = ECCurveSim.generate_private_key()
         payload = {
             "HID_i": h("clone", str(time.time())).hex(),
@@ -553,18 +583,20 @@ def attack(kind):
             "avt_i": victim,
             "avatar": AvatarConfig.from_seed(31337).to_dict(),
         }
-        return verdict(rq.post(f"{base}/api/register", json=payload, timeout=10))
+        return verdict(rq.post(f"{base}/api/register", json=payload, headers=as_attacker, timeout=10))
 
     if kind == 'tamper':
         # A login message with fields the attacker made up.
+        announce("Forged login", "MS1 / MS2 made up without any user's secrets")
         payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(), "T1": str(time.time())}
-        return verdict(rq.post(f"{base}/api/login", json=payload, timeout=10))
+        return verdict(rq.post(f"{base}/api/login", json=payload, headers=as_attacker, timeout=10))
 
     if kind == 'stale':
-        # A genuine-looking login replayed long after its window closed.
+        # A login sent long after its timestamp's window closed.
+        announce("Stale timestamp", f"T1 set {TS_WINDOW + 120}s in the past")
         payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(),
                    "T1": str(time.time() - (TS_WINDOW + 120))}
-        return verdict(rq.post(f"{base}/api/login", json=payload, timeout=10))
+        return verdict(rq.post(f"{base}/api/login", json=payload, headers=as_attacker, timeout=10))
 
     if kind == 'notify':
         # Trigger D3/D4 issuance for a pair the attacker chose, with no session tag.
@@ -572,9 +604,10 @@ def attack(kind):
         avts = [rec["avt_i"] for rec in db.values()]
         if len(avts) < 2:
             return jsonify({"error": "Register two users first"}), 400
+        announce("Forged notification", f"ask SS_j for the commitments of {avts[0]} and {avts[1]}")
         payload = {"avt_i": avts[0], "avt_j": avts[1], "T": str(time.time()),
                    "tag": os.urandom(32).hex()}
-        return verdict(rq.post(f"{base}/api/interact/notify", json=payload, timeout=10))
+        return verdict(rq.post(f"{base}/api/interact/notify", json=payload, headers=as_attacker, timeout=10))
 
     if kind == 'deepfake':
         # Replace a victim's avatar in the scene with a GAN-style reconstruction.
@@ -587,34 +620,64 @@ def attack(kind):
         genuine = AvatarConfig.from_dict(config)
         forged = forge_appearance(genuine, rel_error=rel, seed=int(time.time()) % 9999)
         img_g, img_f = capture_appearance(genuine), capture_appearance(forged)
+        differing = sum(a != b for a, b in zip(img_g, img_f))
         with state_lock:
             scene[avt] = forged.to_dict()
+        demo_events.mark_forged(avt)
+        demo_events.emit("attack", "V", demo_events.ATTACKER, title="Deepfake injected",
+                         note=f"{avt} replaced in the scene · {differing}/{len(img_g)} appearance bytes differ",
+                         victim=avt)
         return jsonify({
             "kind": kind, "avt": avt, "rel_error": rel,
             "bytes_total": len(img_g),
-            "bytes_differing": sum(a != b for a, b in zip(img_g, img_f)),
+            "bytes_differing": differing,
             "Img_genuine": img_g.hex(), "Img_forged": img_f.hex(),
-            "FI_genuine_prefix": h(img_g, b'').hex()[:16],
+            "svg_genuine": render_avatar_svg(genuine, label="genuine", uid="dg"),
+            "svg_forged": render_avatar_svg(forged, label="deepfake", uid="df"),
             "verdict": "swapped in scene -- the next authentication against it must fail",
         })
 
     if kind == 'replay':
         # Proxied to the victim's device agent, which holds the exact bytes it
-        # last put on the wire. Proxied only so the console (served from this
-        # origin) can reach it without a cross-origin request.
-        device = body.get('device')
-        if not device:
-            return jsonify({"error": "which device should be replayed?"}), 400
+        # last put on the wire. Only devices that announced themselves to this
+        # server can be targeted.
+        devices = demo_events.known_devices()
+        target = devices.get(body.get('device'), {}).get('addr')
+        if not target:
+            return jsonify({"error": "Pick a device that is online"}), 400
+        announce("Replay a recorded login", f"resend {body.get('device')}'s last MSG1 byte for byte")
         try:
-            resp = rq.post(f"http://{device}/api/attack/replay", json={}, timeout=10)
-            return jsonify(dict(resp.json(), kind='replay'))
+            resp = rq.post(f"http://{target}/api/attack/replay", json={}, timeout=10)
+            data = resp.json()
         except Exception as e:                                  # noqa: BLE001
-            return jsonify({"error": f"device {device} unreachable: {e}"}), 502
-
-    if kind == 'restore':
-        return jsonify({"error": "Ask the victim's device to re-enter the scene"}), 400
+            return jsonify({"error": f"device {target} unreachable: {e}"}), 502
+        if "rejected" in data:
+            demo_events.emit("attack_result", "V", demo_events.ATTACKER, ok=data["rejected"],
+                             title=ATTACK_TITLES["replay"], note=data.get("server_said"), attack="replay")
+        return jsonify(dict(data, kind='replay'))
 
     return jsonify({"error": f"unknown attack '{kind}'"}), 404
+
+
+ATTACK_TITLES = {
+    "clone": "Clone registration",
+    "tamper": "Forged login",
+    "stale": "Stale timestamp",
+    "notify": "Forged notification",
+    "replay": "Replayed login",
+}
+
+demo_events.install(app, load_db, find_record_by_avatar)
+
+
+class _QuietPolls(logging.Filter):
+    """Keeps the console log to protocol events: drops the demo's polling requests."""
+    NOISY = ('/api/channel/recv', '/api/demo/', '/api/observer', '/api/scene', '/api/avatar.svg',
+             '/api/ping', '/api/params', '/api/events')
+
+    def filter(self, record):
+        msg = record.getMessage()
+        return not any(p in msg for p in self.NOISY)
 
 
 if __name__ == '__main__':
@@ -622,6 +685,8 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=DEFAULT_PORT)
     parser.add_argument('--debug', action='store_true',
                         help="Enable the Flask debugger (never on an untrusted network)")
+    parser.add_argument('--verbose', action='store_true',
+                        help="Log every HTTP request, including the demo's polling")
     args = parser.parse_args()
 
     local_ip = get_local_ip()
@@ -631,4 +696,6 @@ if __name__ == '__main__':
     print(f"Server Public Key PK_SSj loaded from {os.path.basename(SERVER_KEYS_FILE)}")
     print(f"Local IP for Mobile Client: {local_ip}:{args.port}")
     print("="*60)
-    app.run(host='0.0.0.0', port=args.port, debug=args.debug)
+    if not args.verbose:
+        logging.getLogger('werkzeug').addFilter(_QuietPolls())
+    serve(app, args.port, debug=args.debug)
