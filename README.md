@@ -32,27 +32,35 @@ Supporting simulations:
 
 ## Layout
 
+The code is split in two. **`src/core/` is the paper's scheme** and runs on its own
+(protocol server + command-line client). **`src/demo/` is the web demo** built on top
+of it; core never imports anything from demo.
+
 ```
-src/
-  config.py            shared constants (SID_j, nonce size, time windows, data dir)
-  crypto_utils.py      h(), masking, fuzzy extractor, AES-GCM, ECIES, EC helpers
-  biometric_sim.py     simulated face capture and noisy re-scan
-  avatar_sim.py        avatar model and appearance capture
-  blockchain_sim.py    simulated ledger
-  server.py            Scenario Server SS_j (Flask)
-  mobile_client_sim.py user device SD_i (CLI)
-  reset_state.py       wipe databases, ledger and server keys
-  device_app.py        demo: one user's device (web UI over mobile_client_sim)
-  demo_events.py       demo: turns server traffic into animated protocol events
-  avatar_render.py     demo: draws avatars as SVG
-  serve.py             runs the web apps (waitress, keep-alive)
-  templates/           console (index.html) and device page (device.html)
-run_demo.py            starts the demo (one laptop, or --role server / devices)
-tools/demo_check.py    headless end-to-end check of the demo
-tests/                 pytest suite (45 tests: primitives, every phase, attack cases)
-bench/                 Section VI evaluation scripts
-eval/biometric_roc.py  fuzzy-extractor FRR/FAR calibration
-data/                  runtime state (git-ignored)
+src/core/                 THE PAPER'S SCHEME — read this
+  crypto_utils.py         h(), masking, fuzzy extractor, AES-GCM, ECIES, EC helpers
+  server.py               Scenario Server SS_j: registration, login, avatar-auth support
+  mobile_client_sim.py    user device SD_i: the client side of every phase (CLI)
+  config.py               shared constants (SID_j, nonce size, time windows, data dir)
+  biometric_sim.py        simulated face capture and noisy re-scan
+  avatar_sim.py           avatar model and appearance capture (Img_i)
+  blockchain_sim.py       simulated ledger of (HID_i, PK_i)
+  storage.py              locked JSON file storage
+  serve.py                runs a web app (waitress) and finds the LAN IP
+  reset_state.py          wipe databases, ledger and server keys
+
+src/demo/                 THE WEB DEMO — needed to run it, not to understand the scheme
+  console.py              server + live console page, event stream, attack buttons
+  device_app.py           one user's device as a web page (calls mobile_client_sim)
+  demo_events.py          turns server traffic into the animated protocol diagram
+  avatar_render.py        draws avatars as pictures
+  templates/              console (index.html) and device page (device.html)
+
+run_demo.py               starts the demo (one laptop, or --role server / devices)
+tests/                    pytest suite (47 tests: primitives, every phase, attacks)
+tools/demo_check.py       headless end-to-end check of the demo
+bench/, eval/             Section VI performance evaluation (optional)
+data/                     runtime state (git-ignored)
 ```
 
 ## Quick start (Windows)
@@ -81,13 +89,13 @@ venv\Scripts\python -m pip install -r requirements.txt
 Clear any state left over from an older version of the code:
 
 ```bash
-venv\Scripts\python src\reset_state.py
+venv\Scripts\python src\core\reset_state.py
 ```
 
 ### 2. Start the server (terminal 1)
 
 ```bash
-venv\Scripts\python src\server.py
+venv\Scripts\python src\core\server.py
 ```
 
 Leave it running. It prints the laptop's LAN IP, which a phone on the same Wi-Fi can use.
@@ -98,17 +106,17 @@ Options: `--port` (default 5000), `--debug`.
 The server address is `IP` or `IP:PORT`.
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py register 127.0.0.1 --user alice --id alice --pw pa --avatar AvtA --bio-seed 1
+venv\Scripts\python src\core\mobile_client_sim.py register 127.0.0.1 --user alice --id alice --pw pa --avatar AvtA --bio-seed 1
 ```
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py register 127.0.0.1 --user bob --id bob --pw pb --avatar AvtB --bio-seed 2
+venv\Scripts\python src\core\mobile_client_sim.py register 127.0.0.1 --user bob --id bob --pw pb --avatar AvtB --bio-seed 2
 ```
 
 ### 4. Login and mutual authentication (Phase IV-C)
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py login 127.0.0.1 --user alice --id alice --pw pa
+venv\Scripts\python src\core\mobile_client_sim.py login 127.0.0.1 --user alice --id alice --pw pa
 ```
 
 To see a failure, try `--pw wrong` (wrong password) or `--bio-seed 7` (someone else's face).
@@ -120,13 +128,13 @@ This needs two terminals running together.
 **Terminal 2** — Bob waits for a request:
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py interact 127.0.0.1 --user bob --id bob --pw pb --listen
+venv\Scripts\python src\core\mobile_client_sim.py interact 127.0.0.1 --user bob --id bob --pw pb --listen
 ```
 
 **Terminal 3** — Alice starts the interaction (within 30 seconds of Bob starting):
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py interact 127.0.0.1 --user alice --id alice --pw pa --peer AvtB
+venv\Scripts\python src\core\mobile_client_sim.py interact 127.0.0.1 --user alice --id alice --pw pa --peer AvtB
 ```
 
 Both windows print `[SUCCESS]` and the same `SK_ij` value. `interact` logs in first, so
@@ -154,7 +162,7 @@ it needs the same credentials as `login`.
 - **`ERR_ADDRESS_IN_USE` / `WinError 10048`:** another program is holding Windows's
   outgoing ports. Check with `Get-NetTCPConnection -State Bound | Group-Object OwningProcess`;
   on ASUS laptops it is usually *LightingService* (Armoury Crate). Restart that service or the laptop.
-- **Start over:** stop the server, run `venv\Scripts\python src\reset_state.py`
+- **Start over:** stop the server, run `venv\Scripts\python src\core\reset_state.py`
   (`--keep-keys` keeps the server keypair), then start the server again.
 - **A login occasionally fails with a fuzzy extractor error:** the simulated face
   re-scan was too noisy (~0.7% of attempts), just like a real re-scan. Run it again.
@@ -253,7 +261,7 @@ Written down in [`pyproject.toml`](pyproject.toml) and checked by ruff:
 - **Deliberate exception**: protocol values keep the paper's notation (`HID_i`, `RID_i`, `D1`,
   `MS2`, `SK_Ui_SSj`, ...) so the code reads side by side with the paper
 - **Files**: LF line endings (`.gitattributes`), pinned dependency versions (`requirements.txt`)
-- **Shared data files** are read and written only through `src/storage.py`, under one lock
+- **Shared data files** are read and written only through `src/core/storage.py`, under one lock
 
 ```bash
 venv\Scripts\python -m ruff check .

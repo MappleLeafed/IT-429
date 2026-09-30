@@ -23,7 +23,7 @@ itself: a login refused on the device, and the outcome of avatar authentication
 
 Run one instance per user:
 
-    python src/device_app.py --profile alice --port 5101 --server 127.0.0.1:5000
+    python src/demo/device_app.py --profile alice --port 5101 --server 127.0.0.1:5000
 
 Each instance keeps its own client DB under <data-dir>/device_<profile>/, so
 two users on one laptop never share stored values.
@@ -47,10 +47,10 @@ _pre.add_argument("--data-dir", default=None)
 _known, _ = _pre.parse_known_args()
 if "config" in sys.modules:
     raise RuntimeError("device_app must be imported before config")
-_base = _known.data_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+_base = _known.data_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data")
 os.environ["METAVERSE_AUTH_DATA_DIR"] = os.path.abspath(os.path.join(_base, f"device_{_known.profile}"))
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core"))
 
 import requests as rq  # noqa: E402
 from flask import Flask, Response, jsonify, render_template, request  # noqa: E402

@@ -9,12 +9,14 @@ import pytest
 
 # Isolate all state in a temp dir; must happen before any src module is imported
 os.environ["METAVERSE_AUTH_DATA_DIR"] = tempfile.mkdtemp(prefix="metaverse_auth_test_")
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+SRC = os.path.join(os.path.dirname(__file__), "..", "src")
+sys.path[:0] = [os.path.join(SRC, "core"), os.path.join(SRC, "demo")]
 
 import requests
 from waitress import create_server
 
 import biometric_sim
+import console  # noqa: F401  (adds the demo routes, e.g. /api/attack/*)
 import mobile_client_sim as client
 import server
 

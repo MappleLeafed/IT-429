@@ -35,7 +35,7 @@ import time
 import requests
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
 from serve import lan_ip  # noqa: E402
 
 procs = []
@@ -133,7 +133,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
 
     if run_server:
-        spawn([os.path.join("src", "server.py"), "--port", str(args.port)], "server", args.data_dir)
+        spawn([os.path.join("src", "demo", "console.py"), "--port", str(args.port)], "server", args.data_dir)
         wait_up(f"http://127.0.0.1:{args.port}/api/ping", "scenario server")
     elif not wait_up(f"http://{server_addr}/api/ping", "scenario server", timeout=6):
         print("    Check the IP, that the server laptop is running, and its Windows Firewall prompt.")
@@ -142,7 +142,7 @@ def main():
         for i, user in enumerate(args.users):
             spawn(
                 [
-                    os.path.join("src", "device_app.py"),
+                    os.path.join("src", "demo", "device_app.py"),
                     "--profile",
                     user,
                     "--port",

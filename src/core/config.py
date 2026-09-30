@@ -27,6 +27,6 @@ INTERACT_TIMEOUT = 30
 # Persistent state (databases, simulated blockchain, server keys).
 # METAVERSE_AUTH_DATA_DIR overrides the location (the test suite uses a temp dir).
 DATA_DIR = os.path.abspath(
-    os.environ.get("METAVERSE_AUTH_DATA_DIR") or os.path.join(os.path.dirname(__file__), "..", "data")
+    os.environ.get("METAVERSE_AUTH_DATA_DIR") or os.path.join(os.path.dirname(__file__), "..", "..", "data")
 )
 os.makedirs(DATA_DIR, exist_ok=True)

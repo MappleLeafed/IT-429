@@ -7,7 +7,7 @@ import time
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 RESULTS_DIR = os.path.join(BENCH_DIR, "results")
-SRC_DIR = os.path.join(BENCH_DIR, "..", "src")
+SRC_DIR = os.path.join(BENCH_DIR, "..", "src", "core")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 sys.path.insert(0, SRC_DIR)
 

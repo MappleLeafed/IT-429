@@ -250,7 +250,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 plain="Login proof",
             )
             return
-        avt = getattr(g, "demo_avt", "?")
+        avt = getattr(g, "authenticated_avt", "?")
         emit(
             "msg",
             "IV-C",
