@@ -112,6 +112,10 @@ def _error_of(resp):
 def install(app, load_db, find_record_by_avatar):
     """Attaches the event hooks and /api/demo/* endpoints to the scenario server app."""
 
+    @app.before_request
+    def _start_clock():
+        g.demo_t0 = time.perf_counter()
+
     @app.after_request
     def _protocol_events(resp):
         path, method = request.path, request.method
@@ -119,6 +123,8 @@ def install(app, load_db, find_record_by_avatar):
             return resp
         body = request.get_json(silent=True) or {}
         ok = resp.status_code < 400
+        # How long this server spent handling the request (shown on the reply arrow)
+        g.server_ms = round((time.perf_counter() - getattr(g, "demo_t0", time.perf_counter())) * 1000, 2)
         try:
             _derive(path, method, body, resp, ok, load_db, find_record_by_avatar)
         except Exception:  # noqa: BLE001
@@ -192,6 +198,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 ["HID_i", "PK_i", "avt_i"],
                 ok=False,
                 note=_error_of(resp),
+                server_ms=g.server_ms,
                 plain="Sign-up request",
             )
             return
@@ -232,6 +239,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             avt,
             "K = ENC_PK_i(RID_i, D1)",
             ["K"],
+            server_ms=g.server_ms,
             plain="Sealed login secrets",
             explain="encrypted so only this device can open them",
         )
@@ -247,6 +255,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 ["MS1", "MS2", "T1"],
                 ok=False,
                 note=_error_of(resp),
+                server_ms=g.server_ms,
                 plain="Login proof",
             )
             return
@@ -279,6 +288,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             "MSG2",
             ["MS3", "MS4", "T2"],
             note="user checks MS4 → mutual auth",
+            server_ms=g.server_ms,
             plain="Server's proof back",
             explain="the device checks it, so both sides now trust each other",
         )
@@ -295,6 +305,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 ["avt_i", "avt_j", "tag"],
                 ok=False,
                 note=_error_of(resp),
+                server_ms=g.server_ms,
                 plain="Ask for avatar fingerprints",
             )
             return
@@ -331,6 +342,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             note=f"{avt_j}'s commitment, sealed for {avt_i}",
             plain=f"{avt_j}'s registered look",
             explain=f"sealed so only {avt_i} can open it",
+            server_ms=g.server_ms,
         )
 
     elif path == "/api/channel/send" and method == "POST" and ok:
@@ -369,6 +381,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             note="looked up by HID",
             plain=f"{owner}'s public key",
             explain="looked up on the blockchain",
+            server_ms=g.server_ms,
         )
 
     elif path.startswith("/api/scene/") and method in ("PUT", "DELETE") and ok:
