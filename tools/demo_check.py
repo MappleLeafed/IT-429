@@ -62,6 +62,28 @@ def get(port, path):
     return S.get(f"http://127.0.0.1:{port}{path}", timeout=20).json()
 
 
+def login(port, body, tries=3):
+    """Logs in, retrying only a fuzzy-extractor false reject.
+
+    A genuine re-scan is too noisy for the code offset roughly 0.7% of the time
+    (README, "Known limitations"), and this script performs several logins per
+    run, so without this a clean system fails the check every twenty runs or so.
+    A real device asks the user to look again; so does this. Any other refusal --
+    wrong password, an impostor's face, a tampered message -- is returned as-is.
+    """
+    for attempt in range(1, tries + 1):
+        r = post(port, "/api/login", body)
+        if r.get("ok"):
+            return r
+        noisy = any(
+            "Fuzzy Extractor" in e.get("text", "") for e in r.get("trace", []) if e.get("level") == "error"
+        )
+        if not noisy:
+            return r
+        print(f"    [login] re-scan too noisy for the fuzzy extractor, retrying ({attempt}/{tries})")
+    return r
+
+
 def show(tag, trace, levels=("phase", "success", "error"), n=99):
     for e in trace or []:
         if e["level"] in levels:
@@ -117,8 +139,8 @@ try:
     print("[2] both registered")
     show("alice", r["trace"])
 
-    la = post(AP, "/api/login", {"id": "alice", "pw": "pa"})
-    lb = post(BP, "/api/login", {"id": "bob", "pw": "pb"})
+    la = login(AP, {"id": "alice", "pw": "pa"})
+    lb = login(BP, {"id": "bob", "pw": "pb"})
     assert la["ok"] and lb["ok"], "login failed"
     print(f"[3] both logged in  SK_alice={la['state']['SK'][:20]}…  SK_bob={lb['state']['SK'][:20]}…")
     assert la["state"]["SK"] != lb["state"]["SK"], "session keys must differ per user"
@@ -132,7 +154,7 @@ try:
     print("[5] impostor face refused:")
     show("alice", imp["trace"], levels=("error",))
 
-    post(AP, "/api/login", {"id": "alice", "pw": "pa"})  # re-unlock after the failures
+    login(AP, {"id": "alice", "pw": "pa"})  # re-unlock after the failures
 
     print("[6] avatar-to-avatar authentication…")
     # Signed-in devices stay in the scene and answer requests on their own
