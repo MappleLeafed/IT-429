@@ -178,6 +178,7 @@
 
   /* ---------- right column ---------- */
   aside{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;padding-right:2px}
+  aside > .panel{flex-shrink:0}   /* scroll the column instead of squashing its panels */
   aside::-webkit-scrollbar{width:6px} aside::-webkit-scrollbar-thumb{background:#243049;border-radius:6px}
   .scene{display:flex;gap:10px;flex-wrap:wrap;padding:12px 16px 16px;min-height:120px}
   .who{position:relative;width:104px;border-radius:14px;background:#0b111d;border:1px solid var(--line);padding:6px;transition:.3s}
@@ -286,16 +287,16 @@
     <section class="panel" id="pAttack">
       <div class="ptitle">Attacker toolkit</div>
       <div class="atk">
-        <button class="ab" data-atk="tamper"><b>Forged login</b><span data-plain="a made-up login, no password" data-paper="MS1/MS2 without any secrets">a made-up login, no password</span></button>
-        <button class="ab" data-atk="stale"><b>Stale timestamp</b><span data-plain="an old login sent too late" data-paper="T1 outside the ΔT window">an old login sent too late</span></button>
-        <button class="ab" data-atk="clone"><b>Clone registration</b><span data-plain="sign up a second, fake copy" data-paper="Sybil: reuse an avatar name">sign up a second, fake copy</span></button>
-        <button class="ab" data-atk="notify"><b>Forged notify</b><span data-plain="grab fingerprints without login" data-paper="Harvest D3/D4 without SK">grab fingerprints without login</span></button>
-        <div class="wide"><button class="ab" data-atk="replay"><b>Replay a login</b><span data-plain="resend a recorded login" data-paper="resend recorded MSG1">resend a recorded login</span></button>
+        <button class="ab" data-atk="tamper"><b>Forged login</b><span data-plain="fabricated request, no credentials" data-paper="MS1/MS2 without any secrets">fabricated request, no credentials</span></button>
+        <button class="ab" data-atk="stale"><b>Stale timestamp</b><span data-plain="expired timestamp" data-paper="T1 outside the ΔT window">expired timestamp</span></button>
+        <button class="ab" data-atk="clone"><b>Clone registration</b><span data-plain="duplicate registration (Sybil)" data-paper="Sybil: reuse an avatar name">duplicate registration (Sybil)</span></button>
+        <button class="ab" data-atk="notify"><b>Forged notify</b><span data-plain="commitments without a session" data-paper="Harvest D3/D4 without SK">commitments without a session</span></button>
+        <div class="wide"><button class="ab" data-atk="replay"><b>Replay a login</b><span data-plain="retransmit a captured login" data-paper="resend recorded MSG1">retransmit a captured login</span></button>
           <select id="rpdev" title="whose login to replay"></select></div>
-        <div class="wide"><button class="ab" data-atk="deepfake"><b>Deepfake an avatar</b><span data-plain="swap in a look-alike" data-paper="GAN reconstruction in the scene">swap in a look-alike</span></button>
+        <div class="wide"><button class="ab" data-atk="deepfake"><b>Deepfake an avatar</b><span data-plain="forged avatar appearance" data-paper="GAN reconstruction in the scene">forged avatar appearance</span></button>
           <div style="display:flex;flex-direction:column;gap:6px"><select id="dfavt"></select>
             <select id="dferr"><option value="0.01">close copy (1% off)</option><option value="0.001">very close (0.1% off)</option><option value="0" title="Only the look is copied; the real avatar still answers, so this one passes">pixel-perfect (look only)</option></select></div></div>
-        <div class="wide"><button class="ab" data-atk="takeover"><b>Take over with a perfect copy</b><span data-plain="identical look + steal their messages" data-paper="perfect Img clone + Dolev-Yao interception">identical look + steal their messages</span></button>
+        <div class="wide"><button class="ab" data-atk="takeover"><b>Take over with a perfect copy</b><span data-plain="identical appearance + interception" data-paper="perfect Img clone + Dolev-Yao interception">identical appearance + interception</span></button>
           <select id="toavt" title="who to impersonate"></select></div>
       </div>
     </section>
@@ -321,9 +322,9 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
 const PH = {
-  'IV-B': {name:'Registration', plain:'Sign up', fig:'Fig. 2', col:'var(--b)'},
-  'IV-C': {name:'Login & mutual authentication', plain:'Log in', fig:'Fig. 3', col:'var(--c)'},
-  'IV-D': {name:'Avatar-to-avatar authentication', plain:'Avatars verify each other', fig:'Fig. 4', col:'var(--d)'},
+  'IV-B': {name:'Registration', plain:'Registration', fig:'Fig. 2', col:'var(--b)'},
+  'IV-C': {name:'Login & mutual authentication', plain:'Login', fig:'Fig. 3', col:'var(--c)'},
+  'IV-D': {name:'Avatar-to-avatar authentication', plain:'Avatar authentication', fig:'Fig. 4', col:'var(--d)'},
   'V':    {name:'Attacks from the threat model', plain:'Attacks', fig:'Sec. V', col:'var(--v)'},
 };
 
@@ -331,16 +332,16 @@ const PH = {
 let paper = false;
 try { paper = localStorage.getItem('notation') === 'paper'; } catch (e) {}
 const REASONS = [
-  [/Timestamp expired|not fresh/i, 'message too old'],
-  [/Replayed/i, 'this login was already used (replay caught)'],
-  [/Notification authentication failed/i, 'not logged in, so refused'],
-  [/^Authentication failed/i, "the login proof doesn't check out"],
-  [/already registered/i, 'that avatar is already registered'],
+  [/Timestamp expired|not fresh/i, 'timestamp expired'],
+  [/Replayed/i, 'replay detected'],
+  [/Notification authentication failed/i, 'no valid session — rejected'],
+  [/^Authentication failed/i, 'authentication proof invalid'],
+  [/already registered/i, 'avatar already registered'],
   [/already anchored/i, 'that identity is already on the blockchain'],
-  [/Integrity Check/i, 'wrong password or face'],
-  [/Fuzzy Extractor/i, "face scan didn't match"],
-  [/MS[56] mismatch/i, "couldn't prove it's the registered avatar"],
-  [/Timed out/i, 'the other avatar did not answer'],
+  [/Integrity Check/i, 'local credential check failed'],
+  [/Fuzzy Extractor/i, 'biometric mismatch'],
+  [/MS[56] mismatch/i, 'proof invalid — not the registered avatar'],
+  [/Timed out/i, 'no response (timeout)'],
   [/not visible in the scene/i, 'that avatar is not in the scene'],
 ];
 function plainReason(t){
@@ -352,9 +353,9 @@ function plainReason(t){
 const T = ev => paper ? ev.title : (ev.plain || ev.title);                         // arrow / pill title
 const N = ev => paper ? ev.note : (ev.ok ? (ev.explain || '') : plainReason(ev.note));  // line under it
 const GLOSS = {
-  avt_i: 'Avatar name', RID_i: 'Server-side ID', D1: 'Login secret', FI_i: 'Avatar fingerprint', x3: 'Secret salt',
-  HID_i: 'Pseudonym', PK_i: 'Public key', ID_i: 'Username', PW_i: 'Password', BIO_i: 'Face scan',
-  r_i: 'Biometric key', sigma_i: 'Face helper data', sk_i: 'Private key', SK_ij: 'Avatars\' shared key',
+  avt_i: 'Avatar ID', RID_i: 'Server-side identifier', D1: 'Login secret', FI_i: 'First-image commitment', x3: 'Commitment nonce',
+  HID_i: 'Pseudonym', PK_i: 'Public key', ID_i: 'Username', PW_i: 'Password', BIO_i: 'Biometric',
+  r_i: 'Biometric key', sigma_i: 'Helper data', sk_i: 'Private key', SK_ij: 'Avatar session key',
 };
 const G = f => paper ? f : (GLOSS[f] || f);
 const ICON = {
@@ -406,7 +407,7 @@ function renderLanes(){
     const special = ICON[id];
     const role = paper
       ? (id === 'SS' ? 'scenario server' : id === 'Ledger' ? 'blockchain' : id === 'Attacker' ? 'Dolev-Yao adversary' : 'user device SD')
-      : (id === 'SS' ? 'metaverse server' : id === 'Ledger' ? 'public record' : id === 'Attacker' ? 'controls the network' : 'user\'s device');
+      : (id === 'SS' ? 'metaverse server' : id === 'Ledger' ? 'public ledger' : id === 'Attacker' ? 'network adversary' : 'user\'s device');
     const ic = special || `<img src="/api/avatar.svg?avt=${encodeURIComponent(id)}&label=&uid=l${esc(id)}&_=${Date.now()}" onerror="this.replaceWith(Object.assign(document.createElement('b'),{textContent:'${esc(id[3]||id[0])}'}))">`;
     return `<div class="lanehd" data-lane="${esc(id)}" style="--lc:${laneColor(id)}"><div class="ic">${ic}</div>
       <div class="nm">${esc(id === 'SS' ? (paper ? 'SSj' : 'Server') : id === 'Ledger' ? (paper ? 'Ledger' : 'Blockchain') : id)}</div><div class="rl">${role}</div></div>`;
@@ -504,7 +505,7 @@ function draw(ev, animate){
     const bar = flow.querySelector(`.row[data-fp="${CSS.escape(ev.fp)}"] .keybar`);
     if (bar){ bar.innerHTML = paper
       ? `🔑 SK<sub>ij</sub> agreed · ${esc(prev.avt)} ⇄ ${esc(ev.from)} <code>fp ${esc(ev.fp.slice(0, 8))} = ${esc(ev.fp.slice(0, 8))}</code>`
-      : `🔑 ${esc(prev.avt)} and ${esc(ev.from)} trust each other · shared secret key agreed <code>fingerprints match</code>`;
+      : `🔑 ${esc(prev.avt)} and ${esc(ev.from)} mutually authenticated · session key established <code>key fingerprints match</code>`;
       const t0 = handshakeStart[`${prev.avt}>${ev.from}`] ?? handshakeStart[`${ev.from}>${prev.avt}`];
       if (t0 != null) bar.insertAdjacentHTML('beforeend', `<code>⏱ handshake ${ms((ev.at - t0) * 1000)}</code>`);
       bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; keepInside(bar); }
@@ -570,7 +571,7 @@ function react(ev){
     toast(ev.ok ? 'ok' : 'bad', `${ev.ok ? '🛡 Blocked' : '⚠ Got through'} · ${ev.title}`, plainReason(ev.note));
   }
   if (ev.kind === 'note' && !ev.ok && ev.title === 'Refused on the device'){
-    toast('ok', `🛡 ${ev.from}: stopped on the device`, `${plainReason(ev.note)} — nothing was sent to the server`);
+    toast('ok', `🛡 ${ev.from}: rejected locally`, `${plainReason(ev.note)} — nothing transmitted`);
   }
   if (ev.kind === 'outcome'){
     if (ev.ok){
@@ -602,22 +603,22 @@ $('#ovl').onclick = e => { if (e.target.id === 'ovl') closeOvl(); };
 const avImg = (avt, uid) => `<img src="/api/avatar.svg?avt=${encodeURIComponent(avt)}&uid=${uid}&_=${Date.now()}" alt="${esc(avt)}">`;
 function showKeyOverlay(pair){
   const [a, b] = pair;
-  overlay(`<div class="sm">${paper ? 'Phase IV-D · Fig. 4' : 'Avatars verified each other'}</div><div class="big">Mutual authentication succeeded</div>
+  overlay(`<div class="sm">${paper ? 'Phase IV-D · Fig. 4' : 'Avatar authentication'}</div><div class="big">Mutual authentication succeeded</div>
     <div class="sm">${paper ? 'Each avatar proved its appearance matches the first-image commitment FI registered on SS<sub>j</sub>.'
-      : 'Each avatar proved that the way it looks right now matches the look it registered with.'}</div>
+      : 'Each avatar proved that its current appearance matches its first-image commitment.'}</div>
     <div class="duo"><figure>${avImg(a.from, 'ka')}<figcaption>${esc(a.from)}</figcaption></figure>
       <div class="mid">🔑</div><figure>${avImg(b.from, 'kb')}<figcaption>${esc(b.from)}</figcaption></figure></div>
     <div class="sm">${paper ? 'Both derived the same session key SK<sub>ij</sub> = h(D6 ‖ D8). Only fingerprints are shown — the key never left the devices.'
-      : 'They now share a secret key for talking privately. Below are its fingerprints — identical, yet the key itself never left their devices.'}</div>
+      : 'They now share a session key. Its fingerprints (hashes) match; the key itself never left their devices.'}</div>
     <div class="fps"><span>${esc(a.fp)}</span><span>=</span><span>${esc(b.fp)}</span></div>`, 'gold', 7000);
   confetti();
 }
 function showTakeover(avt){
-  overlay(`<div class="sm">${paper ? 'Perfect Img clone + Dolev-Yao interception' : 'The attacker made a perfect copy'}</div>
-    <div class="big" style="color:var(--bad)">The attacker now plays ${esc(avt)}</div>
+  overlay(`<div class="sm">${paper ? 'Perfect Img clone + Dolev-Yao interception' : 'Perfect copy + message interception'}</div>
+    <div class="big" style="color:var(--bad)">The attacker now impersonates ${esc(avt)}</div>
     <div class="duo"><figure>${avImg(avt, 'tg')}<figcaption>${esc(avt)} in the scene — pixel-perfect</figcaption></figure></div>
-    <div class="sm">The look is identical, byte for byte, and every message meant for ${esc(avt)} now goes to the attacker instead.
-      What the attacker <b>doesn't</b> have is ${esc(avt)}'s secrets${paper ? ' (x3, SK_j, sk_j)' : ''}.</div>
+    <div class="sm">The appearance is identical, byte for byte, and every message addressed to ${esc(avt)} is intercepted by the attacker.
+      What the attacker <b>does not</b> have is ${esc(avt)}'s keys${paper ? ' (x3, SK_j, sk_j)' : ' (session key and private key)'}.</div>
     <div class="sm" style="margin-top:12px">Now verify ${esc(avt)} from another device.</div>
     <button class="go" onclick="closeOvl()">Got it</button>`, 'bad', 0);
 }
@@ -626,9 +627,9 @@ function showRejectOverlay(ev){
     overlay(`<div class="sm">${paper ? 'Phase IV-D · impersonation with a perfect clone' : 'Impersonation attempt'}</div><div class="big">✖ Impostor rejected</div>
       <div class="duo"><figure>${avImg(ev.from, 'ra')}<figcaption>${esc(ev.from)} (verifier)</figcaption></figure>
         <div class="mid">⛔</div><figure>${avImg(ev.to, 'rb')}<figcaption>"${esc(ev.to)}" — a perfect copy</figcaption></figure></div>
-      <div class="sm"><b style="color:var(--bad)">The look was perfect — but that isn't enough.</b></div>
-      <div class="sm" style="margin-top:8px">${paper ? `The impostor cannot open D3 (sealed under SK_j) or compute D6 = D5 · sk_j, so its MS6 is a guess and fails.`
-        : `To pass as ${esc(ev.to)} you also need ${esc(ev.to)}'s secrets, which never left the real ${esc(ev.to)}'s device and the server. The attacker could only guess the final proof.`}</div>`, 'bad', 10000);
+      <div class="sm"><b style="color:var(--bad)">Identical appearance is not sufficient.</b></div>
+      <div class="sm" style="margin-top:8px">${paper ? `The impostor cannot decrypt D3 (encrypted under SK_j) or compute D6 = D5 · sk_j, so its MS6 is a guess and fails.`
+        : `Impersonating ${esc(ev.to)} also requires ${esc(ev.to)}'s private key and session key, which never left the real ${esc(ev.to)}'s device and the server. The attacker could only guess the final proof.`}</div>`, 'bad', 10000);
     return;
   }
   overlay(`<div class="sm">${paper ? 'Phase IV-D · impersonation attempt' : 'Impersonation attempt'}</div><div class="big">✖ Authentication rejected</div>
@@ -636,16 +637,16 @@ function showRejectOverlay(ev){
       <div class="mid">⛔</div><figure>${avImg(ev.to, 'rb')}<figcaption>${esc(ev.to)} as seen in the scene</figcaption></figure></div>
     <div class="sm"><b style="color:var(--bad)">${esc(plainReason(ev.note))}</b></div>
     <div class="sm" style="margin-top:8px">${paper ? "The appearance captured in the scene no longer hashes to the registered commitment: FI' = h(Img' ‖ x3) ≠ FI."
-      : `The ${esc(ev.to)} that ${esc(ev.from)} saw doesn't match the look that was registered, so ${esc(ev.from)} refuses to trust it.`}</div>`, 'bad', 9000);
+      : `The appearance ${esc(ev.from)} captured does not match ${esc(ev.to)}'s first-image commitment, so authentication fails.`}</div>`, 'bad', 9000);
 }
 function showDeepfake(d){
   const diff = (a, b) => { let o = ''; for (let i = 0; i < a.length; i += 2){ const x = a.slice(i, i + 2), y = b.slice(i, i + 2); o += x === y ? y : `<b>${y}</b>`; } return o; };
-  overlay(`<div class="sm">${paper ? 'Threat model · deepfake (GAN) reconstruction' : 'The attacker made a look-alike'}</div><div class="big" style="color:var(--bad)">${esc(d.avt)} has been deepfaked</div>
+  overlay(`<div class="sm">${paper ? 'Threat model · deepfake (GAN) reconstruction' : 'Forged appearance (deepfake)'}</div><div class="big" style="color:var(--bad)">${esc(d.avt)} has been deepfaked</div>
     <div class="duo"><figure>${d.svg_genuine}<figcaption>genuine (registered)</figcaption></figure><div class="mid" style="color:var(--bad)">≈</div>
       <figure>${d.svg_forged}<figcaption>forgery now in the scene</figcaption></figure></div>
-    <div class="sm">To a person they look the same. To the system, <b style="color:var(--bad)">${d.bytes_differing} of ${d.bytes_total}</b> ${paper ? 'appearance bytes' : 'tiny details (shape, colour, shading)'} differ.</div>
+    <div class="sm">Visually identical, yet <b style="color:var(--bad)">${d.bytes_differing} of ${d.bytes_total}</b> ${paper ? 'appearance bytes' : 'appearance features'} differ.</div>
     <div class="hex"><span class="k">${paper ? 'Img' : 'real'}</span>${esc(d.Img_genuine)}<br><span class="k">${paper ? "Img'" : 'fake'}</span>${diff(d.Img_genuine, d.Img_forged)}</div>
-    <div class="sm" style="margin-top:12px">Now try to verify ${esc(d.avt)} from another device — it should be rejected.</div>
+    <div class="sm" style="margin-top:12px">Now authenticate ${esc(d.avt)} from another device — it must be rejected.</div>
     <button class="go" onclick="closeOvl()">Got it</button>`, 'bad', 0);
 }
 
@@ -800,25 +801,25 @@ $('#btnClear').onclick = () => { played = []; queue = []; redraw(); };
 /* ================= presenter mode ================= */
 const count = (f) => allEvents.filter(f).length;
 const STEPS = [
-  {t: 'Meet the cast', d: 'Two users, each with their own device; a metaverse server; a public blockchain; and an attacker who controls the network. Open the Alice and Bob device pages.',
+  {t: 'System model', d: 'Two users with their own devices, the metaverse server, a public blockchain, and a network adversary. Open the Alice and Bob device pages.',
    done: () => Object.values(devices).filter(x => x.online).length >= 2},
-  {t: 'Sign up both users (Fig. 2)', d: 'On each device press Register. The server takes a snapshot of the avatar and keeps a secret fingerprint of it. Only a pseudonym goes on the blockchain.',
+  {t: 'Registration (Fig. 2)', d: 'On each device press Register. The server captures the avatar and stores its first-image commitment; only the pseudonym and public key go on the blockchain.',
    done: () => new Set(allEvents.filter(e => e.kind === 'msg' && e.title === 'Registration request' && e.ok && e.from !== 'Attacker').map(e => e.from)).size >= 2},
-  {t: 'What the server keeps', d: 'Look at the green list: no password, no face scan, no private key ever reaches the server (red list). The blockchain only has pseudonyms.',
+  {t: 'Server-side storage', d: 'The server stores only the values in green. Passwords, biometrics and private keys (red) never reach it; the blockchain holds only pseudonyms and public keys.',
    hl: '#pStore', done: null},
-  {t: 'A wrong password never leaves the device', d: 'On Alice\'s device, type a wrong password and log in. The device itself catches it — nothing is sent.',
+  {t: 'Local credential check', d: 'On Alice\'s device, log in with a wrong password. The integrity check fails on the device — nothing is transmitted.',
    done: () => count(e => e.kind === 'note' && e.title === 'Refused on the device') > 0},
-  {t: 'Log in both users (Fig. 3)', d: 'Log in on both devices (correct password). The login contains no username, yet the server recognises the user and both sides agree on a session key.',
+  {t: 'Login and mutual authentication (Fig. 3)', d: 'Log in on both devices. The login request carries no username, yet the server authenticates the user and both sides derive a session key.',
    done: () => new Set(allEvents.filter(e => e.kind === 'msg' && e.title === 'MSG2').map(e => e.to)).size >= 2},
-  {t: 'Avatars verify each other (Fig. 4)', d: 'On Alice\'s device, press Authenticate under Bob. Each proves the way it looks now matches the look it registered with.',
+  {t: 'Avatar authentication (Fig. 4)', d: 'On Alice\'s device, press Authenticate under Bob. Each avatar proves its appearance matches its first-image commitment; they establish a session key.',
    hl: '#stage', done: () => Object.values(outcomes).some(v => v.length >= 2)},
-  {t: 'Attacks', d: 'Try the attacker\'s buttons: fake login, old message, fake sign-up, grabbing fingerprints, replaying a login. Every one is blocked.',
+  {t: 'Attacks (Sec. V)', d: 'Run the attacks: forged login, expired timestamp, Sybil registration, commitment request without a session, replay. Every one is rejected.',
    hl: '#pAttack', done: () => count(e => e.kind === 'attack_result') >= 3},
-  {t: 'The deepfake', d: 'Deepfake Bob, then verify him again from Alice\'s device. The copy looks identical, but its details don\'t match what was registered — rejected.',
+  {t: 'Deepfake', d: 'Forge Bob\'s avatar, then authenticate him from Alice\'s device. It looks identical, but its appearance no longer matches the commitment — rejected.',
    hl: '#pAttack', done: () => allEvents.some(e => e.kind === 'outcome' && !e.ok)},
-  {t: 'Even a perfect copy fails', d: 'Take over Bob with a perfect copy, then verify him from Alice\'s device. The look is identical and the attacker answers for Bob — but without Bob\'s secrets it can\'t finish the proof.',
+  {t: 'Impersonation with a perfect copy', d: 'Take over Bob with a perfect copy, then authenticate him from Alice\'s device. The appearance matches and the attacker intercepts Bob\'s messages, but without Bob\'s keys it cannot complete the proof.',
    hl: '#pAttack', done: () => allEvents.some(e => e.kind === 'outcome' && !e.ok && takenOver[e.to])},
-  {t: 'That\'s the scheme', d: 'Private logins, avatar fingerprints that never leave the server, avatars that verify each other with a fresh secret key — and impersonation, replay, deepfakes and even perfect copies all stopped.',
+  {t: 'Summary', d: 'Unlinkable logins, first-image commitments kept on the server, mutual avatar authentication with fresh session keys — and replay, Sybil, deepfake and impersonation attacks all rejected.',
    done: null},
 ];
 let pIdx = 0, presenting = false;

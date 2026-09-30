@@ -40,26 +40,26 @@ CHANNEL_MESSAGES = {
     "request": (
         "1 · Interaction request",
         ["Img_j", "HID_i", "avt_i"],
-        '1 · "Let\'s verify each other"',
-        "{frm} takes a snapshot of how {to} looks and sends it",
+        "1 · Authentication request",
+        "{frm} captures {to}'s appearance and sends it",
     ),
     "reply": (
         "3 · Counterpart's capture",
         ["Img_i", "HID_j", "avt_j"],
-        '3 · "This is how you look to me"',
-        "{frm} snapshots {to} and sends it back",
+        "3 · Appearance capture",
+        "{frm} captures {to}'s appearance and returns it",
     ),
     "auth1": (
         "4 · Prove first image",
         ["D5", "MS5", "T4"],
-        "4 · {frm}'s proof",
-        '"my look matches my registered avatar" + half of a new shared key',
+        "4 · {frm}'s authentication proof",
+        "appearance matches its commitment + first key-exchange share",
     ),
     "auth2": (
         "5 · Prove first image",
         ["D7", "MS6", "T5"],
-        "5 · {frm}'s proof",
-        '"my look matches too" + the other half of the shared key',
+        "5 · {frm}'s authentication proof",
+        "appearance matches its commitment + second key-exchange share",
     ),
 }
 
@@ -165,8 +165,8 @@ def install(app, load_db, find_record_by_avatar):
                     ok=False,
                     note=report.get("reason"),
                     detail="Nothing was sent to the server",
-                    plain="Stopped on the device",
-                    explain="wrong password or face — nothing was sent",
+                    plain="Rejected locally",
+                    explain="credential check failed on the device — nothing transmitted",
                 )
             elif report.get("type") == "interaction":
                 emit(
@@ -199,7 +199,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 ok=False,
                 note=_error_of(resp),
                 server_ms=g.server_ms,
-                plain="Sign-up request",
+                plain="Registration request",
             )
             return
         emit(
@@ -210,8 +210,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             "Registration request",
             ["HID_i", "PK_i", "avt_i", "avatar"],
             note="secure channel",
-            plain="Sign-up request",
-            explain="a pseudonym, a public key and the avatar",
+            plain="Registration request",
+            explain="pseudonym, public key and avatar, over a secure channel",
         )
         emit(
             "note",
@@ -219,8 +219,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             SS,
             title="First image anchored",
             note="Img_i captured · FI_i = h(Img_i ‖ x3) kept on SS_j only",
-            plain="Avatar's look locked in",
-            explain="the server keeps a secret fingerprint of how the avatar looks",
+            plain="First-image commitment stored",
+            explain="the avatar's appearance is hashed with a secret nonce and kept on the server",
         )
         emit(
             "msg",
@@ -229,8 +229,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             LEDGER,
             "Anchor pseudo-identity",
             ["HID_i", "PK_i"],
-            plain="Record on the blockchain",
-            explain="only a pseudonym and a public key — nothing personal",
+            plain="Pseudonym anchored on the blockchain",
+            explain="only the pseudonym and public key are recorded",
         )
         emit(
             "msg",
@@ -240,8 +240,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             "K = ENC_PK_i(RID_i, D1)",
             ["K"],
             server_ms=g.server_ms,
-            plain="Sealed login secrets",
-            explain="encrypted so only this device can open them",
+            plain="Encrypted login credentials",
+            explain="encrypted with the user's public key — only this device can decrypt them",
         )
 
     elif path == "/api/login" and method == "POST":
@@ -256,7 +256,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 ok=False,
                 note=_error_of(resp),
                 server_ms=g.server_ms,
-                plain="Login proof",
+                plain="Login request",
             )
             return
         avt = getattr(g, "authenticated_avt", "?")
@@ -268,8 +268,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             "MSG1",
             ["MS1", "MS2", "T1"],
             note="no identifier on the wire",
-            plain="Login proof",
-            explain="proves the password and face were right — no username inside",
+            plain="Login request",
+            explain="proves knowledge of the password and biometric key; carries no username",
         )
         emit(
             "note",
@@ -277,8 +277,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             SS,
             title="MS2 verified",
             note=f"identified {avt} · SK_Ui-SSj derived",
-            plain=f"Server recognises {avt}",
-            explain="and works out a fresh session key",
+            plain=f"Server authenticates {avt}",
+            explain="and derives a fresh session key",
         )
         emit(
             "msg",
@@ -289,8 +289,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             ["MS3", "MS4", "T2"],
             note="user checks MS4 → mutual auth",
             server_ms=g.server_ms,
-            plain="Server's proof back",
-            explain="the device checks it, so both sides now trust each other",
+            plain="Server's authentication response",
+            explain="the device verifies it — mutual authentication complete",
         )
 
     elif path == "/api/interact/notify" and method == "POST":
@@ -306,7 +306,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
                 ok=False,
                 note=_error_of(resp),
                 server_ms=g.server_ms,
-                plain="Ask for avatar fingerprints",
+                plain="Commitment request",
             )
             return
         with _lock:
@@ -318,8 +318,8 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             SS,
             "2 · Notify",
             ["avt_i", "avt_j", "T", "tag"],
-            plain="2 · Tell the server",
-            explain=f"{avt_i} wants to verify {avt_j}",
+            plain="2 · Notify the server",
+            explain=f"{avt_i} requests authentication with {avt_j}",
         )
         emit(
             "msg",
@@ -328,9 +328,9 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             avt_j,
             "D3 = ENC(FI_i ‖ x3)",
             ["D3"],
-            note=f"{avt_i}'s commitment, sealed for {avt_j}",
-            plain=f"{avt_i}'s registered look",
-            explain=f"sealed so only {avt_j} can open it",
+            note=f"{avt_i}'s commitment, encrypted for {avt_j}",
+            plain=f"{avt_i}'s encrypted commitment",
+            explain=f"encrypted with {avt_j}'s session key",
         )
         emit(
             "msg",
@@ -339,9 +339,9 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             avt_i,
             "D4 = ENC(FI_j ‖ x3)",
             ["D4"],
-            note=f"{avt_j}'s commitment, sealed for {avt_i}",
-            plain=f"{avt_j}'s registered look",
-            explain=f"sealed so only {avt_i} can open it",
+            note=f"{avt_j}'s commitment, encrypted for {avt_i}",
+            plain=f"{avt_j}'s encrypted commitment",
+            explain=f"encrypted with {avt_i}'s session key",
             server_ms=g.server_ms,
         )
 
@@ -362,7 +362,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             via="public channel",
             note=f"posing as {body.get('from')}" if actor else None,
             plain=plain.format(**names),
-            explain=f"pretending to be {body.get('from')}" if actor else explain.format(**names),
+            explain=f"impersonating {body.get('from')}" if actor else explain.format(**names),
         )
 
     elif path.startswith("/api/blockchain/") and method == "GET" and ok:
@@ -380,7 +380,7 @@ def _derive(path, method, body, resp, ok, load_db, find_record_by_avatar):
             ["PK"],
             note="looked up by HID",
             plain=f"{owner}'s public key",
-            explain="looked up on the blockchain",
+            explain="retrieved from the blockchain",
             server_ms=g.server_ms,
         )
 

@@ -151,7 +151,7 @@ def attack(kind):
         announce(
             "Clone registration",
             f"register a second identity under {victim}",
-            f"sign up a second, fake {victim}",
+            f"register a duplicate {victim} (Sybil attack)",
         )
         sk = ECCurveSim.generate_private_key()
         payload = {
@@ -167,7 +167,7 @@ def attack(kind):
         announce(
             "Forged login",
             "MS1 / MS2 made up without any user's secrets",
-            "a made-up login, without knowing anyone's password",
+            "a fabricated login request, without any credentials",
         )
         payload = {"MS1": os.urandom(40).hex(), "MS2": os.urandom(32).hex(), "T1": str(time.time())}
         return verdict(rq.post(f"{base}/api/login", json=payload, headers=as_attacker, timeout=10))
@@ -177,7 +177,7 @@ def attack(kind):
         announce(
             "Stale timestamp",
             f"T1 set {TS_WINDOW + 120}s in the past",
-            f"a login message sent {TS_WINDOW + 120} seconds too late",
+            f"a login request whose timestamp is {TS_WINDOW + 120} s old",
         )
         payload = {
             "MS1": os.urandom(40).hex(),
@@ -195,7 +195,7 @@ def attack(kind):
         announce(
             "Forged notification",
             f"ask SS_j for the commitments of {avts[0]} and {avts[1]}",
-            f"ask for {avts[0]}'s and {avts[1]}'s avatar fingerprints without logging in",
+            f"request {avts[0]}'s and {avts[1]}'s commitments without a valid session",
         )
         payload = {"avt_i": avts[0], "avt_j": avts[1], "T": str(time.time()), "tag": os.urandom(32).hex()}
         return verdict(rq.post(f"{base}/api/interact/notify", json=payload, headers=as_attacker, timeout=10))
@@ -223,7 +223,8 @@ def attack(kind):
             note=f"{avt} replaced in the scene · {differing}/{len(img_g)} appearance bytes differ",
             victim=avt,
             plain="Deepfake injected",
-            explain=f"{avt} swapped for a look-alike ({differing} of {len(img_g)} details differ)",
+            explain=f"{avt} replaced by a forged avatar "
+            f"({differing} of {len(img_g)} appearance features differ)",
         )
         return jsonify(
             {
@@ -262,8 +263,8 @@ def attack(kind):
             note=f"identical {avt} in the scene + messages for {avt} rerouted to the attacker",
             victim=avt,
             impostor=True,
-            plain="Perfect-copy takeover",
-            explain=f"an identical {avt}, and the attacker now answers {avt}'s messages",
+            plain="Impersonation with a perfect copy",
+            explain=f"identical appearance; the attacker intercepts {avt}'s messages",
         )
         threading.Thread(target=_impostor, args=(avt, hid, inbox), daemon=True).start()
         return jsonify(
@@ -281,7 +282,7 @@ def attack(kind):
         announce(
             "Replay a recorded login",
             f"resend {body.get('device')}'s last MSG1 byte for byte",
-            f"resend a login recorded from {body.get('device')}'s device",
+            f"retransmit a login request captured from {body.get('device')}",
         )
         try:
             # A device on a LAN announces "ip:port"; one behind a proxy announces a full
@@ -312,7 +313,7 @@ def _impostor(victim, victim_hid, inbox, patience=90):
 
     It can do everything a network attacker can: read the request, capture the
     requester's appearance, look up public keys, and send messages "from" the
-    victim. What it cannot do is open D3 (sealed under the victim's session key)
+    victim. What it cannot do is decrypt D3 (encrypted under the victim's session key)
     or compute D6 = D5 * sk_victim, so its step-5 proof is a guess.
     """
     ATT = demo_events.ATTACKER
@@ -336,8 +337,8 @@ def _impostor(victim, victim_hid, inbox, patience=90):
             ATT,
             title=f"Intercepted {peer}'s request to {victim}",
             note="the real " + victim + " never sees it",
-            plain=f"Grabbed {peer}'s message",
-            explain=f"the real {victim} never sees it",
+            plain=f"Intercepted {peer}'s request",
+            explain=f"the real {victim} never receives it",
         )
 
         # Step 3, as the victim: capture the requester and reply
@@ -354,8 +355,8 @@ def _impostor(victim, victim_hid, inbox, patience=90):
             ["Img_i", "HID_j", "avt_j"],
             via="public channel",
             note=f"posing as {victim}",
-            plain=f"3 · Replies as {victim}",
-            explain=f"pretending to be {victim}",
+            plain=f"3 · Spoofed reply as {victim}",
+            explain=f"impersonating {victim}",
         )
 
         # Step 5, as the victim: no sk_victim, no D3 key -> the proof is a guess
@@ -376,8 +377,9 @@ def _impostor(victim, victim_hid, inbox, patience=90):
             ATT,
             title="Cannot open D3 or compute D6",
             note=f"needs {victim}'s session key and private key",
-            plain="Stuck: no secrets",
-            explain=f"can't open {victim}'s sealed fingerprint or finish the key exchange",
+            plain="Cannot derive the keys",
+            explain=f"lacks {victim}'s session key and private key: "
+            "cannot decrypt D3 or complete the key exchange",
         )
         peer_hid = next((k for k, rec in load_db().items() if rec["avt_i"] == peer), None)
         pk_peer = ECCurveSim.deserialize_public_key(blockchain.retrieve(peer_hid))
@@ -399,8 +401,8 @@ def _impostor(victim, victim_hid, inbox, patience=90):
             ["D7", "MS6", "T5"],
             via="public channel",
             note=f"posing as {victim} — MS6 is a guess",
-            plain=f"5 · Fake proof as {victim}",
-            explain="a guess — it doesn't have the secrets",
+            plain=f"5 · Forged proof as {victim}",
+            explain="guessed — the attacker lacks the keys",
         )
     finally:
         server.interceptors.pop(victim, None)
@@ -408,11 +410,11 @@ def _impostor(victim, victim_hid, inbox, patience=90):
             "attack",
             "V",
             ATT,
-            title="Takeover over",
+            title="Interception ended",
             note=f"messages flow to the real {victim} again",
             victim=victim,
             released=True,
-            plain="Takeover over",
+            plain="Interception ended",
             explain=f"messages reach the real {victim} again",
         )
 
