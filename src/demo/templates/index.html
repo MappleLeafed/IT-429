@@ -86,7 +86,7 @@
   #flow{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 16px 24px;scroll-behavior:smooth;position:relative}
   #flow::-webkit-scrollbar{width:8px} #flow::-webkit-scrollbar-thumb{background:#243049;border-radius:8px}
   .row{position:relative;background-image:var(--lanes-bg)}
-  .row.msg{height:62px} .row.note{height:40px} .row.band{height:44px} .row.big{height:64px}
+  .row.msg{height:84px} .row.note{height:40px} .row.band{height:44px} .row.big{height:64px}
   .row.scene{height:28px}
   .band .bl{position:absolute;left:0;right:0;top:12px;display:flex;align-items:center;gap:10px;
     font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--phc)}
@@ -108,6 +108,26 @@
     animation:pop .35s .45s both}
   .arrow:not(.rtl) .x{right:6px} .arrow.rtl .x{left:6px}
   @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  /* slanted arrows: a message arrives lower than it left (propagation delay) */
+  .sl{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+  .sl line{stroke:var(--ac);stroke-width:2.2;stroke-linecap:round;filter:drop-shadow(0 0 4px var(--ac));
+    stroke-dasharray:var(--len);animation:draw .55s cubic-bezier(.3,.7,.2,1) both}
+  .sl.dash line{stroke-dasharray:8 6;filter:none;animation:fade .5s both}
+  .sl polygon{fill:var(--ac);animation:fade .2s .5s both}
+  @keyframes draw{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
+  .pk2{position:absolute;left:0;top:0;width:10px;height:10px;border-radius:50%;background:#fff;opacity:0;
+    box-shadow:0 0 12px 3px var(--ac);offset-rotate:0deg;animation:travel .55s cubic-bezier(.3,.7,.2,1)}
+  @keyframes travel{from{offset-distance:0%;opacity:1}88%{opacity:1}to{offset-distance:100%;opacity:0}}
+  .x2{position:absolute;transform:translate(-50%,-50%);font:800 18px/1 var(--mono);color:var(--bad);
+    text-shadow:0 0 10px var(--bad);animation:pop .35s .45s both}
+  .lbl2{position:absolute;display:flex;align-items:baseline;gap:7px;white-space:nowrap;transform-origin:50% 100%;
+    animation:fade .35s .1s both;pointer-events:none}
+  .lbl2 b{font-size:12.5px;color:var(--ink)}
+  .lbl2 .f{font:11px var(--mono);color:var(--ac);background:color-mix(in srgb,var(--ac) 12%,transparent);
+    border:1px solid color-mix(in srgb,var(--ac) 35%,transparent);padding:0 6px;border-radius:5px}
+  .nt2{position:absolute;font-size:10.5px;color:var(--ink2);white-space:nowrap;transform-origin:50% 0;
+    animation:fade .3s .4s both}
+  .nt2.bad{color:var(--bad);font-weight:600}
   @keyframes fly{from{left:0;opacity:1}90%{opacity:1}to{left:calc(100% - 10px);opacity:0}}
   @keyframes flyr{from{left:calc(100% - 10px);opacity:1}90%{opacity:1}to{left:0;opacity:0}}
   @keyframes fade{from{opacity:0}to{opacity:1}}
@@ -387,15 +407,24 @@ function rowFor(ev){
   if (ev.kind === 'msg'){
     const a = laneX(who), b = laneX(ev.to);
     if (a == null || b == null) return null;
-    const lo = Math.min(a, b), w = Math.abs(b - a), rtl = b < a;
     const ac = ev.ok ? (who === 'Attacker' ? 'var(--v)' : col) : 'var(--bad)';
     const fields = paper ? (ev.fields || []).map(f => `<span class="f">${esc(f)}</span>`).join('') : '';
     const nt = N(ev);
-    const note = nt ? `<div class="nt ${ev.ok ? '' : 'bad'}" style="left:${lo + w / 2}%">${ev.ok ? '' : '✖ '}${esc(nt)}</div>` : '';
-    return `<div class="row msg" style="--ac:${ac}">
-      <div class="lbl" style="left:${lo}%;width:${w}%"><b>${esc(T(ev))}</b>${fields}</div>
-      <div class="arrow ${rtl ? 'rtl' : ''} ${ev.via ? 'dash' : ''}" style="left:${lo}%;width:${w}%">
-        <div class="ln"></div><div class="hd"></div><div class="pk"></div>${ev.ok ? '' : '<div class="x">✖</div>'}</div>${note}</div>`;
+    // Pixel geometry: leaves the sender's lane at Y1, reaches the receiver's lane lower at Y2
+    const W = rowWidth(), Y1 = 26, Y2 = 66;
+    const x1 = a / 100 * W, x2 = b / 100 * W, dx = x2 - x1, dy = Y2 - Y1, len = Math.hypot(dx, dy);
+    const ux = dx / len, uy = dy / len, hx = x2 - ux * 9, hy = Y2 - uy * 9;
+    const head = `${x2},${Y2} ${hx - uy * 5},${hy + ux * 5} ${hx + uy * 5},${hy - ux * 5}`;
+    const tilt = Math.atan2(dy, Math.abs(dx)) * 180 / Math.PI * Math.sign(dx);   // text stays readable
+    const xm = (x1 + x2) / 2, ym = (Y1 + Y2) / 2;
+    const label = `<div class="lbl2" style="left:${xm}px;top:${ym - 6}px;transform:translate(-50%,-100%) rotate(${tilt}deg)">
+      <b>${esc(T(ev))}</b>${fields}</div>`;
+    const note = nt ? `<div class="nt2 ${ev.ok ? '' : 'bad'}" style="left:${xm}px;top:${ym + 6}px;transform:translate(-50%,0) rotate(${tilt}deg)">${ev.ok ? '' : '✖ '}${esc(nt)}</div>` : '';
+    return `<div class="row msg" style="--ac:${ac}">${label}
+      <svg class="sl ${ev.via ? 'dash' : ''}" width="${W}" height="84" style="--len:${len}">
+        <line x1="${x1}" y1="${Y1}" x2="${hx}" y2="${hy}"/><polygon points="${head}"/></svg>
+      <div class="pk2" style="offset-path:path('M ${x1} ${Y1} L ${x2} ${Y2}')"></div>
+      ${ev.ok ? '' : `<div class="x2" style="left:${x2}px;top:${Y2}px">✖</div>`}${note}</div>`;
   }
   if (ev.kind === 'note' || ev.kind === 'attack'){
     const x = laneX(ev.kind === 'attack' ? 'Attacker' : who);
@@ -448,6 +477,12 @@ function draw(ev, animate){
   if (!animate) flow.querySelectorAll('.row:last-child *').forEach(n => n.style.animation = 'none');
   flow.scrollTop = flow.scrollHeight;
 }
+function rowWidth(){
+  const f = $('#flow');
+  return Math.max(200, f.clientWidth - 32);   // #flow has 16px side padding
+}
+let resizeTimer = null;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 200); });
 function redraw(){
   const flow = $('#flow');
   flow.innerHTML = ''; lastPhase = null;
