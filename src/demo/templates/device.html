@@ -76,6 +76,22 @@
     border-radius:999px;background:rgba(10,14,22,.75);color:var(--ink2);border:1px solid var(--line)}
   .cam .st.ok{color:var(--ok);border-color:rgba(53,212,154,.6)} .cam .st.bad{color:var(--gold);border-color:rgba(255,204,77,.5)}
   .cam .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+  /* network traffic */
+  .never{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--ink2);margin-bottom:12px}
+  .never code{font-size:11px;padding:2px 8px;border-radius:6px;color:var(--ok);background:rgba(53,212,154,.1);
+    border:1px solid rgba(53,212,154,.35)}
+  #wire{max-height:420px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+  .w{border:1px solid var(--line);border-left:3px solid var(--wc);border-radius:11px;padding:8px 10px;background:#0b111d;
+    animation:pop .35s both}
+  .w.out{--wc:var(--c)} .w.in{--wc:var(--ok)} .w.bad{--wc:var(--bad)}
+  .w .wh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .w .dir{font:700 10.5px var(--mono);letter-spacing:.04em;color:var(--wc);white-space:nowrap}
+  .w .ttl{font-weight:700;font-size:13px}
+  .w .meta{margin-left:auto;font:10.5px var(--mono);color:var(--muted);white-space:nowrap}
+  .w .fs{display:grid;grid-template-columns:auto auto 1fr;gap:1px 10px;margin-top:6px;font:11px var(--mono)}
+  .w .fs .k{color:var(--wc)} .w .fs .v{color:var(--ink);overflow-wrap:anywhere} .w .fs .d{color:var(--muted);font-family:inherit}
+  .w .wn{font-size:11.5px;color:var(--ink2);margin-top:4px}
+  .w.bad .wn{color:var(--bad);font-weight:600}
   /* result overlay */
   #ovl{position:fixed;inset:0;display:none;place-items:center;background:rgba(4,7,12,.78);backdrop-filter:blur(6px);z-index:20;padding:16px}
   #ovl.show{display:grid}
@@ -150,6 +166,13 @@
   <button class="ghost" id="s-logout">Log out</button>
 </section>
 
+<section class="card" id="c-wire">
+  <h2>Network traffic · what this device sends and receives</h2>
+  <div class="never">Never leaves this device:
+    <code>Password</code><code>Biometric</code><code>Biometric key r_i</code><code>Private key sk_i</code><code>Face images</code></div>
+  <div id="wire"><div class="empty">No messages yet — register to see the first ones.</div></div>
+</section>
+
 <section class="card">
   <details><summary style="cursor:pointer;color:var(--ink2);font-size:12px;text-transform:uppercase;letter-spacing:.09em;font-weight:700">
     Technical log · every calculation done on this device</summary>
@@ -201,6 +224,45 @@ function plainReason(t){
   for (const [re, txt] of REASONS) if (re.test(t)) return txt;
   return t;
 }
+
+/* ================= network traffic ================= */
+const FIELD = {
+  HID_i: 'pseudonym', HID_j: 'pseudonym', PK_i: 'public key', PK: 'public key', HID: 'pseudonym',
+  avt_i: 'avatar ID', avt_j: 'avatar ID', avatar: 'avatar design (for the first image)',
+  K: 'RID_i + D1, encrypted with this device\'s public key',
+  MS1: 'avatar ID + nonce, masked', MS2: 'authentication hash', T1: 'timestamp',
+  MS3: 'server nonce, masked', MS4: 'server authentication hash', T2: 'timestamp',
+  T: 'timestamp', tag: 'session authentication tag', D3: 'commitment + nonce, encrypted', D4: 'commitment + nonce, encrypted',
+  Img_i: 'captured appearance', Img_j: 'captured appearance',
+  D5: 'key-exchange share (EC point)', D7: 'key-exchange share (EC point)',
+  MS5: 'authentication proof hash', MS6: 'authentication proof hash', T4: 'timestamp', T5: 'timestamp',
+};
+let lastWire = 0;
+const bytes = n => n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
+function wireEntry(e){
+  const sent = e.dir === 'out';
+  const dir = sent ? `↑ SENT → ${esc(e.peer)}` : `↓ RECEIVED ← ${esc(e.peer)}`;
+  const clock = new Date(e.at * 1000).toLocaleTimeString('en-GB', {hour12: false}) + '.' + String(Math.floor(e.at * 1000) % 1000).padStart(3, '0');
+  const fields = e.fields.length ? `<div class="fs">${e.fields.map(f =>
+    `<span class="k">${esc(f.name)}</span><span class="v">${esc(f.v)} <span class="d">(${bytes(f.size)})</span></span><span class="d">${esc(FIELD[f.name] || '')}</span>`).join('')}</div>` : '';
+  return `<div class="w ${sent ? 'out' : 'in'} ${e.ok ? '' : 'bad'}">
+    <div class="wh"><span class="dir">${dir}</span><span class="ttl">${esc(e.title)}</span><span class="meta">${clock} · ${bytes(e.size)}</span></div>
+    ${fields}${e.note ? `<div class="wn">${e.ok ? '' : '✖ '}${esc(e.note)}</div>` : ''}</div>`;
+}
+async function refreshWire(){
+  try {
+    const list = await (await fetch('/api/wire?after=' + lastWire)).json();
+    if (!list.length) return;
+    const box = $('#wire');
+    if (!lastWire) box.innerHTML = '';
+    const nearBottom = box.scrollTop + box.clientHeight > box.scrollHeight - 60;
+    box.insertAdjacentHTML('beforeend', list.map(wireEntry).join(''));
+    lastWire = list[list.length - 1].id;
+    if (nearBottom || list.length > 3) box.scrollTop = box.scrollHeight;
+  } catch (e){}
+}
+setInterval(refreshWire, 800);
+refreshWire();
 
 function renderLog(events){
   const box = $('#log');

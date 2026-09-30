@@ -57,6 +57,7 @@ import requests as rq  # noqa: E402
 from flask import Flask, Response, jsonify, render_template, request  # noqa: E402
 
 import mobile_client_sim as client  # noqa: E402
+import wire_tap  # noqa: E402
 from avatar_render import describe, render_avatar_svg  # noqa: E402
 from avatar_sim import AvatarConfig  # noqa: E402
 from config import DATA_DIR, INTERACT_TIMEOUT  # noqa: E402
@@ -69,6 +70,7 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True  # edit the demo pages without restar
 PROFILE = _known.profile
 SERVER = "127.0.0.1:5000"
 HTTP = rq.Session()  # keep-alive to the scenario server
+wire_tap.install()  # record this device's protocol messages for the page
 BIO_MODE = "sim"  # "camera": real face from the browser's camera; "sim": seeded simulated face
 _camera = {"ready": False, "error": None}  # face models loaded and BCH decoder compiled
 MY_ADDR = None  # "ip:port" the scenario server can reach this device on
@@ -279,6 +281,12 @@ def avatar_svg():
 @app.route("/api/state")
 def state():
     return jsonify(_public_state())
+
+
+@app.route("/api/wire")
+def wire():
+    """Protocol messages this device sent and received (see wire_tap.py)."""
+    return jsonify(wire_tap.entries(request.args.get("after", 0, type=int)))
 
 
 @app.route("/api/trace")
