@@ -38,7 +38,7 @@ SHADING_RANGES = {
 }
 TEXTURE_SLOTS = ["skin_rgb", "hair_rgb", "outfit_rgb"]
 ACCESSORY_CATALOG = ["glasses", "hat", "headphones", "earrings", "backpack", "scarf", "watch", "wings"]
-ACCESSORY_OFFSET_RANGE = (-0.10, 0.10)   # metres, per axis
+ACCESSORY_OFFSET_RANGE = (-0.10, 0.10)  # metres, per axis
 MAX_ACCESSORIES = 3
 
 # Quantization resolution for continuous features (16-bit per value)
@@ -49,10 +49,10 @@ class AvatarConfig:
     """Parametric description of an avatar as authored by its user."""
 
     def __init__(self, geometry, texture, shading, accessories):
-        self.geometry = geometry          # dict name -> float
-        self.texture = texture            # dict slot -> [r, g, b] ints
-        self.shading = shading            # dict name -> float
-        self.accessories = accessories    # list of {"name": str, "offset": [x, y, z]}
+        self.geometry = geometry  # dict name -> float
+        self.texture = texture  # dict slot -> [r, g, b] ints
+        self.shading = shading  # dict name -> float
+        self.accessories = accessories  # list of {"name": str, "offset": [x, y, z]}
 
     @classmethod
     def from_seed(cls, seed):
@@ -89,7 +89,7 @@ class AvatarConfig:
                 for a in d.get("accessories", [])
             ]
         except (KeyError, TypeError, ValueError) as e:
-            raise ValueError(f"Malformed avatar config: {e}")
+            raise ValueError(f"Malformed avatar config: {e}") from e
 
         if any(len(rgb) != 3 or not all(0 <= c <= 255 for c in rgb) for rgb in texture.values()):
             raise ValueError("Malformed avatar config: texture channels must be 3 ints in [0, 255]")
@@ -167,7 +167,7 @@ def forge_appearance(config, rel_error=0.01, seed=None):
 # ---------------------------------------------------------
 # Demo / Self-Test
 # ---------------------------------------------------------
-if __name__ == '__main__':
+if __name__ == "__main__":
     import hashlib
 
     print("=" * 60)
@@ -182,9 +182,9 @@ if __name__ == '__main__':
     again = capture_appearance(AvatarConfig.from_dict(json.loads(avatar.to_json())))
     print(f"  Re-capture after network round-trip identical? {again == img}")
 
-    print(f"\n[Forgery attempts against avatar 1001]")
+    print("\n[Forgery attempts against avatar 1001]")
     for err in [0.0, 0.001, 0.01, 0.05]:
         forged = capture_appearance(forge_appearance(avatar, rel_error=err, seed=7))
-        diff = sum(a != b for a, b in zip(img, forged))
+        diff = sum(a != b for a, b in zip(img, forged, strict=False))
         same = hashlib.sha256(forged).digest() == hashlib.sha256(img).digest()
         print(f"  rel_error={err:<6} differing bytes={diff:<3} same commitment input? {same}")

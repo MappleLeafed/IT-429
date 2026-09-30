@@ -17,7 +17,6 @@ remains the sole source of Img_i.
 """
 
 from avatar_sim import (
-    ACCESSORY_CATALOG,
     GEOMETRY_RANGES,
     SHADING_RANGES,
     AvatarConfig,
@@ -110,8 +109,9 @@ def _accessories_behind(cfg, m, uid):
         for sign in (-1, 1):
             out.append(
                 f'    <path d="M {cx + sign * m["shoulder"] * 0.6:.1f} {sy + 6 + dy:.1f} '
-                f'q {sign * span:.1f} {-span * 0.75:.1f} {sign * span * 0.42:.1f} {span * 0.62:.1f} '
-                f'q {-sign * span * 0.36:.1f} {-span * 0.1:.1f} {-sign * span * 0.42:.1f} {-span * 0.62:.1f} Z" '
+                f"q {sign * span:.1f} {-span * 0.75:.1f} {sign * span * 0.42:.1f} {span * 0.62:.1f} "
+                f"q {-sign * span * 0.36:.1f} {-span * 0.1:.1f} "
+                f'{-sign * span * 0.42:.1f} {-span * 0.62:.1f} Z" '
                 f'fill="#f4f6fb" stroke="#c9d2e3" stroke-width="1.1" opacity="0.93"/>'
             )
         _ = dx
@@ -139,7 +139,7 @@ def _accessories_front(cfg, m, uid):
         y = m["shoulder_y"] + 2 + oy * 30
         out.append(
             f'    <path d="M {cx - m["shoulder"] * 0.85:.1f} {y:.1f} '
-            f'q {m["shoulder"] * 0.85:.1f} 9 {m["shoulder"] * 1.7:.1f} 0 '
+            f"q {m['shoulder'] * 0.85:.1f} 9 {m['shoulder'] * 1.7:.1f} 0 "
             f'q -{m["shoulder"] * 0.85:.1f} 15 -{m["shoulder"] * 1.7:.1f} 0 Z" '
             f'fill="#c4453f" opacity="0.95"/>'
         )
@@ -241,10 +241,10 @@ def render_avatar_svg(config, label=None, uid="", badge=None, badge_color="#2a78
     r = min(7.0, m["shoulder"] * 0.34)
     parts.append(
         f'    <path d="M {cx - m["shoulder"]:.1f} {m["shoulder_y"] + r:.1f} '
-        f'q 0 {-r:.1f} {r:.1f} {-r:.1f} '
-        f'L {cx + m["shoulder"] - r:.1f} {m["shoulder_y"]:.1f} '
-        f'q {r:.1f} 0 {r:.1f} {r:.1f} '
-        f'L {cx + m["shoulder"] * 0.82:.1f} {m["hip_y"]:.1f} '
+        f"q 0 {-r:.1f} {r:.1f} {-r:.1f} "
+        f"L {cx + m['shoulder'] - r:.1f} {m['shoulder_y']:.1f} "
+        f"q {r:.1f} 0 {r:.1f} {r:.1f} "
+        f"L {cx + m['shoulder'] * 0.82:.1f} {m['hip_y']:.1f} "
         f'L {cx - m["shoulder"] * 0.82:.1f} {m["hip_y"]:.1f} Z" '
         f'fill="url(#outfit{uid})"/>'
     )
@@ -272,16 +272,18 @@ def render_avatar_svg(config, label=None, uid="", badge=None, badge_color="#2a78
     )
     parts.append(
         f'    <path d="M {cx - m["head_r"]:.1f} {m["head_cy"] - m["head_r"] * 0.16:.1f} '
-        f'q {m["head_r"]:.1f} {-m["head_r"] * 1.46:.1f} {m["head_r"] * 2:.1f} 0 '
-        f'q {-m["head_r"] * 0.42:.1f} {-m["head_r"] * 0.40:.1f} {-m["head_r"]:.1f} {-m["head_r"] * 0.30:.1f} '
-        f'q {-m["head_r"] * 0.58:.1f} {-m["head_r"] * 0.10:.1f} {-m["head_r"]:.1f} {m["head_r"] * 0.30:.1f} Z" '
+        f"q {m['head_r']:.1f} {-m['head_r'] * 1.46:.1f} {m['head_r'] * 2:.1f} 0 "
+        f"q {-m['head_r'] * 0.42:.1f} {-m['head_r'] * 0.40:.1f} {-m['head_r']:.1f} {-m['head_r'] * 0.30:.1f} "
+        f"q {-m['head_r'] * 0.58:.1f} {-m['head_r'] * 0.10:.1f} "
+        f'{-m["head_r"]:.1f} {m["head_r"] * 0.30:.1f} Z" '
         f'fill="{_rgb(hair)}"/>'
     )
     # Eyes
     for sign in (-1, 1):
         parts.append(
             f'    <circle cx="{cx + sign * m["head_r"] * 0.36:.1f}" '
-            f'cy="{m["head_cy"] - m["head_r"] * 0.10:.1f}" r="{max(1.5, m["head_r"] * 0.11):.1f}" fill="#2b2f3a"/>'
+            f'cy="{m["head_cy"] - m["head_r"] * 0.10:.1f}" '
+            f'r="{max(1.5, m["head_r"] * 0.11):.1f}" fill="#2b2f3a"/>'
         )
     parts += _accessories_front(cfg, m, uid)
 
@@ -290,13 +292,15 @@ def render_avatar_svg(config, label=None, uid="", badge=None, badge_color="#2a78
             f'    <rect x="{cx - 34:.1f}" y="6" width="68" height="17" rx="8.5" fill="{badge_color}"/>'
         )
         parts.append(
-            f'    <text x="{cx:.1f}" y="18.3" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" '
+            f'    <text x="{cx:.1f}" y="18.3" text-anchor="middle" '
+            f'font-family="ui-sans-serif,system-ui,sans-serif" '
             f'font-size="9.5" font-weight="700" fill="#ffffff" letter-spacing="0.4">{badge}</text>'
         )
     if label:
         parts.append(
             f'    <text x="{cx:.1f}" y="{GROUND_Y + 24:.1f}" text-anchor="middle" '
-            f'font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5" fill="#8a8985">{label}</text>'
+            f'font-family="ui-monospace,SFMono-Regular,Menlo,monospace" '
+            f'font-size="10.5" fill="#8a8985">{label}</text>'
         )
     parts.append("</svg>")
     return "\n".join(parts)
@@ -313,8 +317,9 @@ def describe(config):
     }
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import sys
+
     from avatar_sim import capture_appearance, forge_appearance
 
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else 1001
@@ -324,10 +329,14 @@ if __name__ == '__main__':
     print(f"seed {seed}: accessories {[x['name'] for x in a.accessories]}")
     print(f"  genuine Img_i : {img_a.hex()}")
     print(f"  forged  Img_i : {img_f.hex()}")
-    print(f"  differing bytes: {sum(x != y for x, y in zip(img_a, img_f))}/{len(img_a)}")
-    with open('avatar_preview.html', 'w') as fh:
+    genuine_svg = render_avatar_svg(
+        a, label=f"genuine #{seed}", uid="a", badge="GENUINE", badge_color="#2f8f5b"
+    )
+    forged_svg = render_avatar_svg(f, label="deepfake", uid="b", badge="FORGED", badge_color="#c4453f")
+    print(f"  differing bytes: {sum(x != y for x, y in zip(img_a, img_f, strict=False))}/{len(img_a)}")
+    with open("avatar_preview.html", "w") as fh:
         fh.write('<body style="background:#fcfcfb;display:flex;gap:40px;padding:40px">')
-        fh.write(f'<div style="width:200px">{render_avatar_svg(a, label=f"genuine #{seed}", uid="a", badge="GENUINE", badge_color="#2f8f5b")}</div>')
-        fh.write(f'<div style="width:200px">{render_avatar_svg(f, label="deepfake", uid="b", badge="FORGED", badge_color="#c4453f")}</div>')
-        fh.write('</body>')
+        fh.write(f'<div style="width:200px">{genuine_svg}</div>')
+        fh.write(f'<div style="width:200px">{forged_svg}</div>')
+        fh.write("</body>")
     print("  wrote avatar_preview.html")

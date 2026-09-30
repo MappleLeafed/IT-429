@@ -1,12 +1,19 @@
 """
 Demo launcher
 =============
-Starts the Scenario Server and one device agent per user, then prints the URLs
-to open -- on this laptop, or on a phone sharing the same Wi-Fi.
+Starts the Scenario Server and/or one device agent per user, then prints the
+URLs to open -- on this laptop, or on a phone sharing the same Wi-Fi.
 
-    python run_demo.py                      # alice and bob
-    python run_demo.py --users alice bob carol
-    python run_demo.py --fresh              # wipe previous state first
+One laptop (everything):
+    python run_demo.py --fresh
+
+Two laptops on the same Wi-Fi / hotspot:
+    laptop A:  python run_demo.py --role server --fresh
+    laptop B:  python run_demo.py --role devices --server <A's IP> --fresh
+
+Other options:
+    python run_demo.py --users alice bob carol     # more users
+    python run_demo.py --port 5000 --device-port 5101
 
 Each device agent is the user's own smart device SD_i: it holds that user's
 stored values and does every client-side computation itself. The scenario
@@ -25,20 +32,13 @@ import subprocess
 import sys
 import time
 
+import requests
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(ROOT, 'src')
+sys.path.insert(0, os.path.join(ROOT, "src"))
+from serve import lan_ip  # noqa: E402
+
 procs = []
-
-
-def lan_ip():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        s.close()
 
 
 def free(port):
@@ -46,20 +46,20 @@ def free(port):
         return s.connect_ex(("127.0.0.1", port)) != 0
 
 
-def spawn(args, name):
+def spawn(args, name, data_dir):
     # Windows consoles often default to a legacy code page; force UTF-8 so the
     # protocol trace prints cleanly without the user setting PYTHONIOENCODING.
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", METAVERSE_AUTH_DATA_DIR=os.path.abspath(data_dir))
     p = subprocess.Popen([sys.executable] + args, cwd=ROOT, env=env)
     procs.append((name, p))
     return p
 
 
 def stop(*_):
-    for name, p in procs:
+    for _name, p in procs:
         if p.poll() is None:
             p.terminate()
-    for name, p in procs:
+    for _name, p in procs:
         try:
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -68,55 +68,114 @@ def stop(*_):
     sys.exit(0)
 
 
+def wait_up(url, what, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            if requests.get(url, timeout=2).ok:
+                return True
+        except requests.RequestException:
+            pass
+        time.sleep(0.4)
+    print(f"[!] {what} did not answer at {url}")
+    return False
+
+
 def main():
+    sys.stdout.reconfigure(line_buffering=True)  # show the URLs immediately, even when piped
     ap = argparse.ArgumentParser(description="Run the MetaverseAuth demo")
-    ap.add_argument('--users', nargs='+', default=['alice', 'bob'])
-    ap.add_argument('--port', type=int, default=5000, help="scenario server port")
-    ap.add_argument('--device-port', type=int, default=5101, help="first device agent port")
-    ap.add_argument('--data-dir', default=os.path.join(ROOT, 'data'))
-    ap.add_argument('--fresh', action='store_true', help="wipe all state before starting")
+    ap.add_argument(
+        "--role",
+        choices=["all", "server", "devices"],
+        default="all",
+        help="all: everything on this laptop; server: SS_j + console; devices: user devices only",
+    )
+    ap.add_argument(
+        "--server", default=None, help="devices role: the scenario server as IP or IP:PORT (the other laptop)"
+    )
+    ap.add_argument("--users", nargs="+", default=["alice", "bob"])
+    ap.add_argument("--port", type=int, default=5000, help="scenario server port")
+    ap.add_argument("--device-port", type=int, default=5101, help="first device agent port")
+    ap.add_argument("--data-dir", default=os.path.join(ROOT, "data"))
+    ap.add_argument("--fresh", action="store_true", help="wipe this laptop's demo state before starting")
     args = ap.parse_args()
 
+    run_server = args.role in ("all", "server")
+    run_devices = args.role in ("all", "devices")
+    if args.role == "devices" and not args.server:
+        sys.exit("--role devices needs --server <IP of the laptop running the server>")
+    server_addr = args.server or f"127.0.0.1:{args.port}"
+    if ":" not in server_addr:
+        server_addr += f":{args.port}"
+
     if args.fresh and os.path.isdir(args.data_dir):
-        shutil.rmtree(args.data_dir, ignore_errors=True)
+        for name in os.listdir(args.data_dir):
+            if name == ".gitkeep":  # tracked placeholder that keeps data/ in the repo
+                continue
+            path = os.path.join(args.data_dir, name)
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
     os.makedirs(args.data_dir, exist_ok=True)
     # data/ is git-ignored but tracked via .gitkeep; --fresh must not delete it.
     open(os.path.join(args.data_dir, '.gitkeep'), 'a').close()
 
-    ports = [args.port] + [args.device_port + i for i in range(len(args.users))]
+    ports = ([args.port] if run_server else []) + (
+        [args.device_port + i for i in range(len(args.users))] if run_devices else []
+    )
     busy = [p for p in ports if not free(p)]
     if busy:
-        sys.exit(f"Ports already in use: {busy}. Stop whatever is on them, or pass "
-                 f"--port / --device-port.")
+        sys.exit(
+            f"Ports already in use: {busy}. Stop whatever is on them (an earlier demo?), "
+            f"or pass --port / --device-port."
+        )
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
 
-    env_note = os.environ.get('METAVERSE_AUTH_DATA_DIR')
-    os.environ['METAVERSE_AUTH_DATA_DIR'] = os.path.abspath(args.data_dir)
+    if run_server:
+        spawn([os.path.join("src", "server.py"), "--port", str(args.port)], "server", args.data_dir)
+        wait_up(f"http://127.0.0.1:{args.port}/api/ping", "scenario server")
+    elif not wait_up(f"http://{server_addr}/api/ping", "scenario server", timeout=6):
+        print("    Check the IP, that the server laptop is running, and its Windows Firewall prompt.")
 
-    spawn([os.path.join('src', 'server.py'), '--port', str(args.port)], 'server')
-    time.sleep(2.5)
+    if run_devices:
+        for i, user in enumerate(args.users):
+            spawn(
+                [
+                    os.path.join("src", "device_app.py"),
+                    "--profile",
+                    user,
+                    "--port",
+                    str(args.device_port + i),
+                    "--server",
+                    server_addr,
+                    "--data-dir",
+                    args.data_dir,
+                ],
+                user,
+                args.data_dir,
+            )
+        for i in range(len(args.users)):
+            wait_up(f"http://127.0.0.1:{args.device_port + i}/api/health", f"device {args.users[i]}")
 
     ip = lan_ip()
-    for i, user in enumerate(args.users):
-        spawn([os.path.join('src', 'device_app.py'),
-               '--profile', user, '--port', str(args.device_port + i),
-               '--server', f"127.0.0.1:{args.port}", '--data-dir', args.data_dir], user)
-    time.sleep(2.5)
-
-    line = "=" * 68
-    print(f"\n{line}\n  MetaverseAuth demo is running\n{line}")
-    print(f"  Console (project this)   http://127.0.0.1:{args.port}")
-    for i, user in enumerate(args.users):
-        print(f"  Device: {user:<16} http://127.0.0.1:{args.device_port + i}")
-    print(f"\n  From a phone on the same Wi-Fi, swap 127.0.0.1 for {ip}")
-    print(f"  Console     http://{ip}:{args.port}")
-    for i, user in enumerate(args.users):
-        print(f"  {user:<11} http://{ip}:{args.device_port + i}")
-    if env_note:
-        print(f"\n  note: METAVERSE_AUTH_DATA_DIR was set to {env_note}; using {args.data_dir}")
-    print(f"\n  State in {os.path.abspath(args.data_dir)}   |   Ctrl-C to stop\n{line}\n")
+    line = "=" * 70
+    print(f"\n{line}\n  MetaverseAuth demo is running  ({args.role})\n{line}")
+    if run_server:
+        print(f"  Console (project this)   http://127.0.0.1:{args.port}")
+        print(f"                           http://{ip}:{args.port}   from other devices")
+        if args.role == "server":
+            print(
+                f"\n  On the other laptop run:\n    python run_demo.py --role devices --server {ip} --fresh"
+            )
+    if run_devices:
+        for i, user in enumerate(args.users):
+            print(f"  {user + ' device':<24} http://127.0.0.1:{args.device_port + i}")
+        print(f"  Scenario server          {server_addr}")
+    print("\n  Tip: press 'Presenter' on the console for a guided walkthrough.")
+    print(f"  State in {os.path.abspath(args.data_dir)}   |   Ctrl-C to stop\n{line}\n")
 
     try:
         while True:
@@ -129,5 +188,5 @@ def main():
         stop()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

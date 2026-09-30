@@ -15,16 +15,14 @@ scans of the SAME face differ by at most FE_T bytes after quantization.
 """
 
 import numpy as np
-import hashlib
-import os
 
 from crypto_utils import FE_T
 
 # ---------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------
-EMBEDDING_DIM = 128      # Simulated face embedding dimensionality (FaceNet=128, ArcFace=512)
-QUANTIZED_BYTES = 32     # Must match FE_N in crypto_utils.py
+EMBEDDING_DIM = 128  # Simulated face embedding dimensionality (FaceNet=128, ArcFace=512)
+QUANTIZED_BYTES = 32  # Must match FE_N in crypto_utils.py
 DIMS_PER_BYTE = EMBEDDING_DIM // QUANTIZED_BYTES  # = 4 dims averaged per byte
 
 # Noise calibration: controls how much a re-scan differs from the original.
@@ -113,8 +111,8 @@ def quantize_embedding(embedding):
     Returns:
         bytes of length 32.
     """
-    NUM_BLOCKS = 64     # 128 dims / 2 per block
-    LEVELS = 16         # 4 bits per block
+    NUM_BLOCKS = 64  # 128 dims / 2 per block
+    LEVELS = 16  # 4 bits per block
 
     # Reshape into 64 blocks of 2, average each block
     blocks = embedding.reshape(NUM_BLOCKS, EMBEDDING_DIM // NUM_BLOCKS)
@@ -145,7 +143,7 @@ def compute_byte_distance(bio1, bio2):
     Returns:
         int — number of byte positions that differ (Hamming distance on bytes).
     """
-    return sum(a != b for a, b in zip(bio1, bio2))
+    return sum(a != b for a, b in zip(bio1, bio2, strict=False))
 
 
 def compute_cosine_similarity(emb1, emb2):
@@ -164,6 +162,7 @@ def compute_cosine_similarity(emb1, emb2):
 # ---------------------------------------------------------
 # High-Level API (used by mobile_client_sim.py)
 # ---------------------------------------------------------
+
 
 def create_biometric_template(user_seed=42):
     """
@@ -207,14 +206,14 @@ def rescan_biometric(original_embedding, noise_std=RESCAN_NOISE_STD):
 # ---------------------------------------------------------
 # Demo / Self-Test
 # ---------------------------------------------------------
-if __name__ == '__main__':
+if __name__ == "__main__":
     print("=" * 60)
     print("Biometric Simulation — Face Embedding Demo")
     print("=" * 60)
 
     # Enrollment
     emb, bio = create_biometric_template(user_seed=42)
-    print(f"\n[Enrollment]")
+    print("\n[Enrollment]")
     print(f"  Embedding shape: {emb.shape}")
     print(f"  Embedding sample (first 8 dims): {emb[:8].round(4)}")
     print(f"  Quantized BIO (32 bytes): {bio.hex()}")
@@ -222,18 +221,21 @@ if __name__ == '__main__':
     # Simulate multiple re-scans
     print(f"\n[Re-scan Simulation] (5 attempts with noise_std={RESCAN_NOISE_STD})")
     print(f"  {'Attempt':<10} {'Byte Errors':<14} {'Cosine Sim':<14} {'FE Recoverable?'}")
-    print(f"  {'-'*50}")
+    print(f"  {'-' * 50}")
 
     for i in range(5):
         _, noisy_bio, errors, cos_sim = rescan_biometric(emb)
         recoverable = "[OK] Yes" if errors <= FE_T else "[FAIL] No (too noisy)"
-        print(f"  {i+1:<10} {errors:<14} {cos_sim:<14.6f} {recoverable}")
+        print(f"  {i + 1:<10} {errors:<14} {cos_sim:<14.6f} {recoverable}")
 
     # Test with a DIFFERENT person
-    print(f"\n[Different Person Test]")
+    print("\n[Different Person Test]")
     emb2, bio2 = create_biometric_template(user_seed=999)
     diff_errors = compute_byte_distance(bio, bio2)
     diff_sim = compute_cosine_similarity(emb, emb2)
     print(f"  Byte Errors: {diff_errors}/32  (should be HIGH)")
     print(f"  Cosine Sim:  {diff_sim:.6f}  (should be LOW)")
-    print(f"  FE would recover same key? {'[FAIL] No (different person)' if diff_errors > FE_T else '[WARN] Collision!'}")
+    print(
+        f"  FE would recover same key? "
+        f"{'[FAIL] No (different person)' if diff_errors > FE_T else '[WARN] Collision!'}"
+    )

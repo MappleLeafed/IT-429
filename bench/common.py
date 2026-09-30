@@ -1,12 +1,13 @@
 """Shared helpers for the performance evaluation scripts (paper Section VI)."""
+
 import json
 import os
 import sys
 import time
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
-RESULTS_DIR = os.path.join(BENCH_DIR, 'results')
-SRC_DIR = os.path.join(BENCH_DIR, '..', 'src')
+RESULTS_DIR = os.path.join(BENCH_DIR, "results")
+SRC_DIR = os.path.join(BENCH_DIR, "..", "src")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 sys.path.insert(0, SRC_DIR)
 
@@ -15,32 +16,32 @@ sys.path.insert(0, SRC_DIR)
 # ---------------------------------------------------------
 # Table IV: primitive timings in ms (user device = Honor V20, server = Dell laptop)
 PAPER_PRIMITIVES = {
-    "Th":  {"user": 0.0066, "server": 0.0037},
-    "Ta":  {"user": 0.089,  "server": 0.083},
-    "Tm":  {"user": 15.6,   "server": 12.1},
-    "Tbp": {"user": 21.8,   "server": 10.2},
-    "Tf":  {"user": 21.0,   "server": 17.0},
-    "Tbh": {"user": 0.03,   "server": 0.01},
+    "Th": {"user": 0.0066, "server": 0.0037},
+    "Ta": {"user": 0.089, "server": 0.083},
+    "Tm": {"user": 15.6, "server": 12.1},
+    "Tbp": {"user": 21.8, "server": 10.2},
+    "Tf": {"user": 21.0, "server": 17.0},
+    "Tbh": {"user": 0.03, "server": 0.01},
 }
 
 # Table V: login & authentication computation cost in ms (user, server)
 PAPER_COMPUTATION = {
     "Patwe and Mane [48]": (67.833, 34.4148),
-    "Kim et al. [14]":     (62.493, 56.7148),
-    "Ryu et al. [12]":     (62.6018, 60.6015),
-    "Li et al. [11]":      (109.233, 93.1015),
-    "Son et al. [10]":     (62.4528, 58.6148),
-    "Proposed (paper)":    (21.0528, 0.0222),
+    "Kim et al. [14]": (62.493, 56.7148),
+    "Ryu et al. [12]": (62.6018, 60.6015),
+    "Li et al. [11]": (109.233, 93.1015),
+    "Son et al. [10]": (62.4528, 58.6148),
+    "Proposed (paper)": (21.0528, 0.0222),
 }
 
 # Table VI: login & authentication communication cost in bits
 PAPER_COMMUNICATION = {
     "Patwe and Mane [48]": 1504,
-    "Kim et al. [14]":     1600,
-    "Ryu et al. [12]":     1440,
-    "Li et al. [11]":      2336,
-    "Son et al. [10]":     1856,
-    "Proposed (paper)":    1312,
+    "Kim et al. [14]": 1600,
+    "Ryu et al. [12]": 1440,
+    "Li et al. [11]": 2336,
+    "Son et al. [10]": 1856,
+    "Proposed (paper)": 1312,
 }
 
 # Section VI-C size model, in bits
@@ -62,7 +63,7 @@ def time_ms(fn, iterations):
 
 def save_json(name, data):
     path = os.path.join(RESULTS_DIR, name)
-    with open(path, 'w') as f:
+    with open(path, "w") as f:
         json.dump(data, f, indent=2)
     return path
 
@@ -74,86 +75,96 @@ def load_json(name):
 
 def machine_info():
     import platform
-    return {"platform": platform.platform(), "processor": platform.processor() or platform.machine(),
-            "python": platform.python_version()}
+
+    return {
+        "platform": platform.platform(),
+        "processor": platform.processor() or platform.machine(),
+        "python": platform.python_version(),
+    }
 
 
 # ---------------------------------------------------------
 # Table III: device parameters used in the paper's evaluation
 # ---------------------------------------------------------
 PAPER_DEVICES = {
-    "Honor V20 (user)":  {"os": "HarmonyOS 4", "cpu": "HiSilicon Kirin 980", "memory": "4GB"},
-    "DELL (server)":     {"os": "Windows 11", "cpu": "Intel Core i7-10510U, 1800 MHz", "memory": "6GB"},
+    "Honor V20 (user)": {"os": "HarmonyOS 4", "cpu": "HiSilicon Kirin 980", "memory": "4GB"},
+    "DELL (server)": {"os": "Windows 11", "cpu": "Intel Core i7-10510U, 1800 MHz", "memory": "6GB"},
 }
 
 # Table V: the operation formula each scheme's cost is derived from.
 PAPER_COMPUTATION_OPS = {
-    "Patwe and Mane [48]": ("5Th + 3Tm + Tf",       "4Th + 2Tm + Tbp"),
-    "Kim et al. [14]":     ("5Th + 4Tm + 2Tbh",     "4Th + 3Tm + 2Tbp"),
-    "Ryu et al. [12]":     ("8Th + Ta + 4Tm + 2Tbh", "5Th + Ta + 5Tm"),
-    "Li et al. [11]":      ("5Th + 7Tm",            "5Th + Ta + 6Tm + 2Tbp"),
-    "Son et al. [10]":     ("8Th + 4Tm",            "4Th + 4Tm + 2Tbp"),
-    "Proposed (paper)":    ("8Th + Tf",             "6Th"),
+    "Patwe and Mane [48]": ("5Th + 3Tm + Tf", "4Th + 2Tm + Tbp"),
+    "Kim et al. [14]": ("5Th + 4Tm + 2Tbh", "4Th + 3Tm + 2Tbp"),
+    "Ryu et al. [12]": ("8Th + Ta + 4Tm + 2Tbh", "5Th + Ta + 5Tm"),
+    "Li et al. [11]": ("5Th + 7Tm", "5Th + Ta + 6Tm + 2Tbp"),
+    "Son et al. [10]": ("8Th + 4Tm", "4Th + 4Tm + 2Tbp"),
+    "Proposed (paper)": ("8Th + Tf", "6Th"),
 }
 
 # Table VI: communication cost split per side, in bits, plus the message count.
 PAPER_COMMUNICATION_SPLIT = {
-    "Patwe and Mane [48]": {"user": 928,  "server": 576, "total": 1504, "messages": 2},
-    "Kim et al. [14]":     {"user": 1056, "server": 544, "total": 1600, "messages": 2},
-    "Ryu et al. [12]":     {"user": 832,  "server": 608, "total": 1440, "messages": 2},
-    "Li et al. [11]":      {"user": 1920, "server": 416, "total": 2336, "messages": 3},
-    "Son et al. [10]":     {"user": 1248, "server": 608, "total": 1856, "messages": 2},
-    "Proposed (paper)":    {"user": 608,  "server": 704, "total": 1312, "messages": 2},
+    "Patwe and Mane [48]": {"user": 928, "server": 576, "total": 1504, "messages": 2},
+    "Kim et al. [14]": {"user": 1056, "server": 544, "total": 1600, "messages": 2},
+    "Ryu et al. [12]": {"user": 832, "server": 608, "total": 1440, "messages": 2},
+    "Li et al. [11]": {"user": 1920, "server": 416, "total": 2336, "messages": 3},
+    "Son et al. [10]": {"user": 1248, "server": 608, "total": 1856, "messages": 2},
+    "Proposed (paper)": {"user": 608, "server": 704, "total": 1312, "messages": 2},
 }
 
-# Table VII: voltage and current of the three devices the paper measured with
-# the "Ampere" application. Energy in Table VIII is derived from these.
+# Table VII: voltage and current of the three devices the paper measured with the
+# "Ampere" application. The energy in Table VIII is derived from these, not measured.
 PAPER_ENERGY_DEVICES = {
     "E1": {"volts": 3.85, "milliamps": 280},
     "E2": {"volts": 12.6, "milliamps": 45},
-    "E3": {"volts": 5.0,  "milliamps": 320},
+    "E3": {"volts": 5.0, "milliamps": 320},
 }
 
-# Table VIII: energy cost per device. The paper labels the unit uJ; W = U*I*t
-# with t in seconds gives millijoules, and every entry reproduces exactly at
-# that scale, so the printed values are mJ (see bench/energy.py).
+# Table VIII: energy cost per device. The paper labels the unit uJ, but U(V) * I(A) * t(s)
+# on these values gives millijoules and every entry reproduces exactly at that scale.
 PAPER_ENERGY = {
-    "Patwe and Mane [48]": {"E1": 73.124,  "E2": 38.461, "E3": 108.533},
-    "Kim et al. [14]":     {"E1": 67.367,  "E2": 35.434, "E3": 99.989},
-    "Ryu et al. [12]":     {"E1": 67.485,  "E2": 35.495, "E3": 100.163},
-    "Li et al. [11]":      {"E1": 117.753, "E2": 61.935, "E3": 174.773},
-    "Son et al. [10]":     {"E1": 67.324,  "E2": 35.411, "E3": 99.924},
-    "Proposed (paper)":    {"E1": 22.695,  "E2": 11.937, "E3": 33.684},
+    "Patwe and Mane [48]": {"E1": 73.124, "E2": 38.461, "E3": 108.533},
+    "Kim et al. [14]": {"E1": 67.367, "E2": 35.434, "E3": 99.989},
+    "Ryu et al. [12]": {"E1": 67.485, "E2": 35.495, "E3": 100.163},
+    "Li et al. [11]": {"E1": 117.753, "E2": 61.935, "E3": 174.773},
+    "Son et al. [10]": {"E1": 67.324, "E2": 35.411, "E3": 99.924},
+    "Proposed (paper)": {"E1": 22.695, "E2": 11.937, "E3": 33.684},
 }
 
 # Table IX: memory cost after registration, in bits.
 PAPER_MEMORY = {
-    "Patwe and Mane [48]": {"user": 1568, "server": 928,  "blockchain": 640, "total": 3136},
-    "Kim et al. [14]":     {"user": 1952, "server": 672,  "blockchain": 512, "total": 3136},
-    "Ryu et al. [12]":     {"user": 1312, "server": 928,  "blockchain": 896, "total": 3136},
-    "Li et al. [11]":      {"user": 1568, "server": 928,  "blockchain": 896, "total": 3392},
-    "Son et al. [10]":     {"user": 1248, "server": 1120, "blockchain": 576, "total": 2944},
-    "Proposed (paper)":    {"user": 1344, "server": 1088, "blockchain": 576, "total": 3008},
+    "Patwe and Mane [48]": {"user": 1568, "server": 928, "blockchain": 640, "total": 3136},
+    "Kim et al. [14]": {"user": 1952, "server": 672, "blockchain": 512, "total": 3136},
+    "Ryu et al. [12]": {"user": 1312, "server": 928, "blockchain": 896, "total": 3136},
+    "Li et al. [11]": {"user": 1568, "server": 928, "blockchain": 896, "total": 3392},
+    "Son et al. [10]": {"user": 1248, "server": 1120, "blockchain": 576, "total": 2944},
+    "Proposed (paper)": {"user": 1344, "server": 1088, "blockchain": 576, "total": 3008},
 }
 
 
 def local_device():
     """Table III-style description of the machine this is running on."""
     import platform
-    info = {"os": platform.system() + " " + platform.release(),
-            "cpu": platform.processor() or platform.machine(), "memory": "unknown"}
-    try:                                           # Windows
-        import subprocess
+    import subprocess
+
+    info = {
+        "os": f"{platform.system()} {platform.release()}",
+        "cpu": platform.processor() or platform.machine(),
+        "memory": "unknown",
+    }
+    try:
         if platform.system() == "Windows":
-            out = subprocess.run(["wmic", "computersystem", "get", "TotalPhysicalMemory"],
-                                 capture_output=True, text=True, timeout=10).stdout.split()
-            for tok in out:
-                if tok.isdigit():
-                    info["memory"] = f"{round(int(tok)/1024**3)}GB"
+            out = subprocess.run(
+                ["wmic", "computersystem", "get", "TotalPhysicalMemory"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.split()
+            for token in out:
+                if token.isdigit():
+                    info["memory"] = f"{round(int(token) / 1024**3)}GB"
         else:
             with open("/proc/meminfo") as f:
-                kb = int(f.readline().split()[1])
-            info["memory"] = f"{round(kb/1024**2)}GB"
-    except Exception:                              # noqa: BLE001
+                info["memory"] = f"{round(int(f.readline().split()[1]) / 1024**2)}GB"
+    except (OSError, subprocess.SubprocessError, ValueError):
         pass
     return info

@@ -19,10 +19,10 @@ Run bench/protocol.py first so a measured user-side time is available.
 
 Usage: python bench/energy.py [--label laptop]
 """
+
 import argparse
 
-from common import (PAPER_COMPUTATION, PAPER_ENERGY, PAPER_ENERGY_DEVICES,
-                    load_json, save_json)
+from common import PAPER_COMPUTATION, PAPER_ENERGY, PAPER_ENERGY_DEVICES, load_json, save_json
 
 DEVICES = PAPER_ENERGY_DEVICES
 
@@ -46,7 +46,7 @@ def table(times_ms, title):
 
 def main():
     ap = argparse.ArgumentParser(description="Energy cost (paper Tables VII-VIII)")
-    ap.add_argument('--label', default='laptop')
+    ap.add_argument("--label", default="laptop")
     args = ap.parse_args()
 
     print("Table VII -- voltage and current of devices (as measured in the paper)")
@@ -78,24 +78,40 @@ def main():
 
     # protocol.py reports mean/median/stdev; the median is the stable figure.
     ours_ms = measured["login"]["user_ms"]["median"]
-    ours = table({f"Ours (measured, {args.label})": ours_ms},
-                 f"Table VIII -- this implementation, user-side {ours_ms:.4f} ms")
+    ours = table(
+        {f"Ours (measured, {args.label})": ours_ms},
+        f"Table VIII -- this implementation, user-side {ours_ms:.4f} ms",
+    )
     paper_ours = PAPER_ENERGY["Proposed (paper)"]
     row = next(iter(ours.values()))
-    print(f"\n  paper (Honor V20, {paper_times['Proposed (paper)']} ms): "
-          + ", ".join(f"{d} {paper_ours[d]:.3f}" for d in DEVICES) + " mJ")
-    factor = paper_times["Proposed (paper)"] / ours_ms if ours_ms else float('nan')
-    print(f"  ours  ({args.label}, {ours_ms:.4f} ms): "
-          + ", ".join(f"{d} {row[d]:.3f}" for d in DEVICES) + " mJ")
+    print(
+        f"\n  paper (Honor V20, {paper_times['Proposed (paper)']} ms): "
+        + ", ".join(f"{d} {paper_ours[d]:.3f}" for d in DEVICES)
+        + " mJ"
+    )
+    factor = paper_times["Proposed (paper)"] / ours_ms if ours_ms else float("nan")
+    print(
+        f"  ours  ({args.label}, {ours_ms:.4f} ms): "
+        + ", ".join(f"{d} {row[d]:.3f}" for d in DEVICES)
+        + " mJ"
+    )
     print(f"  ratio: {factor:.1f}x lower, entirely because the user-side time is {factor:.1f}x lower.")
     print("  Energy here is a function of time, so it inherits the platform gap in Table IV;")
     print("  it is not an independent measurement.")
 
-    save_json("energy.json", {"devices": DEVICES, "paper_recomputed": reproduced,
-                              "paper_printed": PAPER_ENERGY, "ours": ours,
-                              "our_user_ms": ours_ms, "label": args.label})
+    save_json(
+        "energy.json",
+        {
+            "devices": DEVICES,
+            "paper_recomputed": reproduced,
+            "paper_printed": PAPER_ENERGY,
+            "ours": ours,
+            "our_user_ms": ours_ms,
+            "label": args.label,
+        },
+    )
     print("\nSaved results/energy.json")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

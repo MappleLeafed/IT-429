@@ -3,8 +3,21 @@ from cryptography.exceptions import InvalidTag
 
 from biometric_sim import create_biometric_template, rescan_biometric
 from config import NONCE_LEN
-from crypto_utils import (ECCurveSim, FE_T, Gen_BIO, Rep_BIO, asym_DEC, asym_ENC, generate_random_nonce,
-                          h, h_mask, mask, sym_DEC, sym_ENC, xor_bytes)
+from crypto_utils import (
+    FE_T,
+    ECCurveSim,
+    Gen_BIO,
+    Rep_BIO,
+    asym_DEC,
+    asym_ENC,
+    generate_random_nonce,
+    h,
+    h_mask,
+    mask,
+    sym_DEC,
+    sym_ENC,
+    xor_bytes,
+)
 
 
 def test_hash_is_length_prefixed():
@@ -14,12 +27,12 @@ def test_hash_is_length_prefixed():
 
 
 def test_mask_covers_long_values_and_roundtrips():
-    data = bytes(52)                       # D2 (32) || x5 (20), longer than one digest
+    data = bytes(52)  # D2 (32) || x5 (20), longer than one digest
     masked = mask(data, "key")
-    assert masked[32:] != bytes(20)        # regression: tail used to be sent unmasked
+    assert masked[32:] != bytes(20)  # regression: tail used to be sent unmasked
     assert mask(masked, "key") == data
     assert len(h_mask(100, "k")) == 100
-    assert h_mask(32, "k") != h("k")       # domain-separated from plain h()
+    assert h_mask(32, "k") != h("k")  # domain-separated from plain h()
 
 
 def test_xor_rejects_length_mismatch():
@@ -69,9 +82,11 @@ def test_point_encoding_and_ecdh_agreement():
     a, b = ECCurveSim.generate_private_key(), ECCurveSim.generate_private_key()
     A = ECCurveSim.point_from_bytes(ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(a)))
     assert len(ECCurveSim.point_to_bytes(A)) == 33
-    assert ECCurveSim.derive_shared_secret(b, A) == ECCurveSim.derive_shared_secret(a, ECCurveSim.derive_public_key(b))
+    assert ECCurveSim.derive_shared_secret(b, A) == ECCurveSim.derive_shared_secret(
+        a, ECCurveSim.derive_public_key(b)
+    )
     with pytest.raises(ValueError):
-        ECCurveSim.point_from_bytes(b"\x05" * 33)      # invalid SEC1 prefix
+        ECCurveSim.point_from_bytes(b"\x05" * 33)  # invalid SEC1 prefix
 
 
 def test_private_key_pem_roundtrip():

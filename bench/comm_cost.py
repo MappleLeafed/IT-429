@@ -11,10 +11,17 @@ Reads results/messages_sample.json and results/storage_sample.json from protocol
 
 Usage: python bench/comm_cost.py
 """
+
 import json
 
-from common import (PAPER_COMMUNICATION, PAPER_COMMUNICATION_SPLIT, PAPER_MEMORY,
-                    SIZE_MODEL, load_json, save_json)
+from common import (
+    PAPER_COMMUNICATION,
+    PAPER_COMMUNICATION_SPLIT,
+    PAPER_MEMORY,
+    SIZE_MODEL,
+    load_json,
+    save_json,
+)
 
 M = SIZE_MODEL
 
@@ -22,30 +29,41 @@ M = SIZE_MODEL
 # kind: "hex" -> len(bytes), "ts" -> 32 bits, "str" -> UTF-8 length
 FIELDS = {
     # Login & authentication (paper Section VI-C)
-    "MS1": (M["id"] + M["random"], "hex"),        # (avt_i || x4) masked
+    "MS1": (M["id"] + M["random"], "hex"),  # (avt_i || x4) masked
     "MS2": (M["hash"], "hex"),
-    "T1":  (M["timestamp"], "ts"),
-    "MS3": (M["hash"] + M["random"], "hex"),      # (D2 || x5) masked
+    "T1": (M["timestamp"], "ts"),
+    "MS3": (M["hash"] + M["random"], "hex"),  # (D2 || x5) masked
     "MS4": (M["hash"], "hex"),
-    "T2":  (M["timestamp"], "ts"),
+    "T2": (M["timestamp"], "ts"),
     # Avatar authentication (not costed in the paper; same size model applied)
-    "Img_j": (M["hash"], "hex"), "Img_i": (M["hash"], "hex"),   # appearance features, costed as one digest
-    "HID_i": (M["hash"], "hex"), "HID_j": (M["hash"], "hex"),
-    "avt_i": (M["id"], "str"), "avt_j": (M["id"], "str"),
-    "D3": (M["hash"] + M["random"], "hex"), "D4": (M["hash"] + M["random"], "hex"),  # ENC(FI || x3)
-    "D5": (M["point"], "hex"), "D7": (M["point"], "hex"),
-    "MS5": (M["hash"], "hex"), "MS6": (M["hash"], "hex"),
-    "T4": (M["timestamp"], "ts"), "T5": (M["timestamp"], "ts"),
+    "Img_j": (M["hash"], "hex"),
+    "Img_i": (M["hash"], "hex"),  # appearance features, costed as one digest
+    "HID_i": (M["hash"], "hex"),
+    "HID_j": (M["hash"], "hex"),
+    "avt_i": (M["id"], "str"),
+    "avt_j": (M["id"], "str"),
+    "D3": (M["hash"] + M["random"], "hex"),
+    "D4": (M["hash"] + M["random"], "hex"),  # ENC(FI || x3)
+    "D5": (M["point"], "hex"),
+    "D7": (M["point"], "hex"),
+    "MS5": (M["hash"], "hex"),
+    "MS6": (M["hash"], "hex"),
+    "T4": (M["timestamp"], "ts"),
+    "T5": (M["timestamp"], "ts"),
 }
 
-LOGIN = [("MSG1  Ui -> SSj", "login_request", ["MS1", "MS2", "T1"]),
-         ("MSG2  SSj -> Ui", "login_response", ["MS3", "MS4", "T2"])]
-AVATAR = [("Ui -> Uj  {Img_j, HID_i, avt_i}", "request", ["Img_j", "HID_i", "avt_i"]),
-          ("SSj -> Uj {D3}", "D3", ["D3"]),
-          ("SSj -> Ui {D4}", "notify_response", ["D4"]),
-          ("Uj -> Ui  {Img_i, HID_j, avt_j}", "reply", ["Img_i", "HID_j", "avt_j"]),
-          ("Ui -> Uj  {D5, MS5, T4}", "auth1", ["D5", "MS5", "T4"]),
-          ("Uj -> Ui  {D7, MS6, T5}", "auth2", ["D7", "MS6", "T5"])]
+LOGIN = [
+    ("MSG1  Ui -> SSj", "login_request", ["MS1", "MS2", "T1"]),
+    ("MSG2  SSj -> Ui", "login_response", ["MS3", "MS4", "T2"]),
+]
+AVATAR = [
+    ("Ui -> Uj  {Img_j, HID_i, avt_i}", "request", ["Img_j", "HID_i", "avt_i"]),
+    ("SSj -> Uj {D3}", "D3", ["D3"]),
+    ("SSj -> Ui {D4}", "notify_response", ["D4"]),
+    ("Uj -> Ui  {Img_i, HID_j, avt_j}", "reply", ["Img_i", "HID_j", "avt_j"]),
+    ("Ui -> Uj  {D5, MS5, T4}", "auth1", ["D5", "MS5", "T4"]),
+    ("Uj -> Ui  {D7, MS6, T5}", "auth2", ["D7", "MS6", "T5"]),
+]
 
 
 def binary_bits(field, value):
@@ -53,7 +71,7 @@ def binary_bits(field, value):
     if kind == "ts":
         return M["timestamp"]
     if kind == "str":
-        return len(value.encode('utf-8')) * 8
+        return len(value.encode("utf-8")) * 8
     return len(bytes.fromhex(value)) * 8
 
 
@@ -80,12 +98,17 @@ def print_table(title, rows, totals):
 
 # Stored elements after registration: paper-model bits per field
 STORAGE_MODEL = {
-    # sigma_i is counted as a 160-bit string, not a 256-bit digest: only that
-    # reading reproduces the paper's 1344-bit user total in Table IX. It is
-    # helper data, not a hash output, so the paper's "strings are 160 bits"
-    # rule is the one that applies.
-    "user": {"HID_i": M["hash"], "sigma_i": M["id"], "avt_i": M["id"],
-             "HRID_i": M["hash"], "HD1": M["hash"], "UG_i": M["hash"]},
+    # sigma_i is counted as a 160-bit string, not a 256-bit digest: only that reading
+    # reproduces the paper's 1344-bit user total in Table IX, and helper data is not a
+    # hash output, so the paper's "strings are 160 bits" rule is the one that applies.
+    "user": {
+        "HID_i": M["hash"],
+        "sigma_i": M["id"],
+        "avt_i": M["id"],
+        "HRID_i": M["hash"],
+        "HD1": M["hash"],
+        "UG_i": M["hash"],
+    },
     "server": {"avt_i": M["id"], "RID_i": M["hash"], "D1": M["hash"], "FI_i": M["hash"], "x3": M["random"]},
     "blockchain": {"HID": M["hash"], "PK": M["point"]},
 }
@@ -102,23 +125,34 @@ def storage_bits(value):
         return len(value.encode()) * 8
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     messages = load_json("messages_sample.json")
     login_rows, login_tot = cost(messages, LOGIN)
     avatar_rows, avatar_tot = cost(messages, AVATAR)
 
     print_table("Login & authentication (paper Table VI compares this phase)", login_rows, login_tot)
+    print(
+        f"  paper reports {PAPER_COMMUNICATION['Proposed (paper)']} bits; "
+        f"size-model recomputation: {login_tot['paper']} bits"
+    )
 
-    # --- Table VI -------------------------------------------------------
     ours_user, ours_server = login_rows[0]["paper_bits"], login_rows[1]["paper_bits"]
     print("\nTable VI -- communication costs comparison (bits)")
     print(f"  {'scheme':<24}{'Ui':>8}{'SSj':>8}{'total':>8}{'messages':>10}")
     for name, v in PAPER_COMMUNICATION_SPLIT.items():
         print(f"  {name:<24}{v['user']:>8}{v['server']:>8}{v['total']:>8}{v['messages']:>10}")
-    print(f"  {'Ours (recomputed)':<24}{ours_user:>8}{ours_server:>8}{login_tot['paper']:>8}{len(login_rows):>10}")
-    paper_row = PAPER_COMMUNICATION_SPLIT["Proposed (paper)"]
-    match = (ours_user, ours_server, login_tot['paper']) == (paper_row['user'], paper_row['server'], paper_row['total'])
-    print(f"  -> matches the paper's row exactly: {match}")
+    print(
+        f"  {'Ours (recomputed)':<24}{ours_user:>8}{ours_server:>8}"
+        f"{login_tot['paper']:>8}{len(login_rows):>10}"
+    )
+    paper_vi = PAPER_COMMUNICATION_SPLIT["Proposed (paper)"]
+    vi_match = (ours_user, ours_server, login_tot["paper"]) == (
+        paper_vi["user"],
+        paper_vi["server"],
+        paper_vi["total"],
+    )
+    print(f"  -> matches the paper's row exactly: {vi_match}")
+
     print_table("Avatar-to-avatar authentication (not costed in the paper)", avatar_rows, avatar_tot)
 
     print("\nMemory after registration (bits)")
@@ -133,40 +167,49 @@ if __name__ == '__main__':
             actual = storage_bits(record[field])
             impl_total += actual
             print(f"  {entity:<12}{field:<10}{bits:>12}{actual:>16}")
-        extras = {k: storage_bits(v) for k, v in record.items() if k not in model and not k.startswith("_sim")}
+        extras = {
+            k: storage_bits(v) for k, v in record.items() if k not in model and not k.startswith("_sim")
+        }
         for field, actual in extras.items():
             impl_total += actual
             print(f"  {entity:<12}{field:<10}{'(extra)':>12}{actual:>16}")
         print(f"  {entity:<12}{'TOTAL':<10}{paper_total:>12}{impl_total:>16}")
-        memory[entity] = {"paper_model_bits": paper_total, "implementation_bits": impl_total, "extra_fields": list(extras)}
+        memory[entity] = {
+            "paper_model_bits": paper_total,
+            "implementation_bits": impl_total,
+            "extra_fields": list(extras),
+        }
 
-    # --- Table IX -------------------------------------------------------
     print("\nTable IX -- memory costs comparison (bits, paper size model)")
     print(f"  {'scheme':<24}{'Ui':>8}{'SSj':>8}{'chain':>8}{'total':>8}")
     for name, v in PAPER_MEMORY.items():
         print(f"  {name:<24}{v['user']:>8}{v['server']:>8}{v['blockchain']:>8}{v['total']:>8}")
     ours = {k: memory[k]["paper_model_bits"] for k in ("user", "server", "blockchain")}
     ours_total = sum(ours.values())
-    print(f"  {'Ours (recomputed)':<24}{ours['user']:>8}{ours['server']:>8}"
-          f"{ours['blockchain']:>8}{ours_total:>8}")
-    pm = PAPER_MEMORY["Proposed (paper)"]
-    same = all(ours[k] == pm[k] for k in ours) and ours_total == pm["total"]
-    print(f"  -> matches the paper's row exactly: {same}")
-    if not same:
+    print(
+        f"  {'Ours (recomputed)':<24}{ours['user']:>8}{ours['server']:>8}"
+        f"{ours['blockchain']:>8}{ours_total:>8}"
+    )
+    paper_ix = PAPER_MEMORY["Proposed (paper)"]
+    ix_match = all(ours[k] == paper_ix[k] for k in ours) and ours_total == paper_ix["total"]
+    print(f"  -> matches the paper's row exactly: {ix_match}")
+    if not ix_match:
         for k in ours:
-            if ours[k] != pm[k]:
-                print(f"     {k}: ours {ours[k]} vs paper {pm[k]}")
-    print("\n  Implementation totals (actual encodings, not the size model):")
-    for entity in ("user", "server", "blockchain"):
-        print(f"    {entity:<12}{memory[entity]['implementation_bits']:>8} bits"
-              f"   extras: {', '.join(memory[entity]['extra_fields']) or 'none'}")
+            if ours[k] != paper_ix[k]:
+                print(f"     {k}: ours {ours[k]} vs paper {paper_ix[k]}")
 
-    save_json("comm_cost.json", {"login": {"rows": login_rows, "totals": login_tot},
-                                 "avatar": {"rows": avatar_rows, "totals": avatar_tot},
-                                 "memory": memory, "paper_login_bits": PAPER_COMMUNICATION,
-                                 "table_vi": {"ours": {"user": ours_user, "server": ours_server,
-                                                       "total": login_tot["paper"]},
-                                              "paper": PAPER_COMMUNICATION_SPLIT},
-                                 "table_ix": {"ours": dict(ours, total=ours_total),
-                                              "paper": PAPER_MEMORY}})
+    save_json(
+        "comm_cost.json",
+        {
+            "login": {"rows": login_rows, "totals": login_tot},
+            "avatar": {"rows": avatar_rows, "totals": avatar_tot},
+            "memory": memory,
+            "paper_login_bits": PAPER_COMMUNICATION,
+            "table_vi": {
+                "ours": {"user": ours_user, "server": ours_server, "total": login_tot["paper"]},
+                "paper": PAPER_COMMUNICATION_SPLIT,
+            },
+            "table_ix": {"ours": dict(ours, total=ours_total), "paper": PAPER_MEMORY},
+        },
+    )
     print("\nSaved results/comm_cost.json")
