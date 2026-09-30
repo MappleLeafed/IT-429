@@ -740,8 +740,11 @@ def attack(kind):
             f"resend {body.get('device')}'s last MSG1 byte for byte",
             f"resend a login recorded from {body.get('device')}'s device",
         )
+        # A device on a LAN announces "ip:port"; one behind a proxy announces a full
+        # https:// base URL. Accept either.
+        base = target if target.startswith(("http://", "https://")) else f"http://{target}"
         try:
-            resp = rq.post(f"http://{target}/api/attack/replay", json={}, timeout=10)
+            resp = rq.post(f"{base}/api/attack/replay", json={}, timeout=10)
             data = resp.json()
         except Exception as e:  # noqa: BLE001
             return jsonify({"error": f"device {target} unreachable: {e}"}), 502

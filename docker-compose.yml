@@ -1,0 +1,57 @@
+# The demo as three containers: the scenario server and one device agent per user.
+#
+# They are separate containers on purpose. The scheme's claim is that SS_j never
+# learns ID_i, PW_i, BIO_i, r_i or sk_i, and keeping the device agents out of the
+# server's process (and out of its data directory) is what makes that visible
+# rather than merely asserted.
+#
+#   docker compose up --build
+#   console  http://localhost:5000
+#   alice    http://localhost:5101
+#   bob      http://localhost:5102
+#
+# Browsers only allow a camera on a secure context, so facial sign-in needs HTTPS
+# or localhost. Over plain HTTP on a LAN address the browser will refuse it.
+
+services:
+  server:
+    build: .
+    environment:
+      ROLE: server
+      PORT: "5000"
+    ports: ["5000:5000"]
+    volumes: ["server-data:/data"]
+    # One replica only: scene and mailboxes live in this process's memory.
+    deploy:
+      replicas: 1
+
+  alice:
+    build: .
+    depends_on: [server]
+    environment:
+      ROLE: device
+      PROFILE: alice
+      PORT: "5101"
+      SERVER: server:5000
+      # How the server reaches this device for the replay demo. Inside the compose
+      # network that is the service name; behind a proxy, set the public https URL.
+      DEVICE_ADVERTISE: http://alice:5101
+    ports: ["5101:5101"]
+    volumes: ["alice-data:/data"]
+
+  bob:
+    build: .
+    depends_on: [server]
+    environment:
+      ROLE: device
+      PROFILE: bob
+      PORT: "5102"
+      SERVER: server:5000
+      DEVICE_ADVERTISE: http://bob:5102
+    ports: ["5102:5102"]
+    volumes: ["bob-data:/data"]
+
+volumes:
+  server-data:
+  alice-data:
+  bob-data:

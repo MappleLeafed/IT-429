@@ -49,7 +49,9 @@ def load_client_db():
 
 
 def base_url(server):
-    """Accepts 'IP' or 'IP:PORT'."""
+    """Accepts "IP", "IP:PORT", or a full base URL such as https://host.example.com."""
+    if server.startswith(("http://", "https://")):
+        return server.rstrip("/")
     return f"http://{server}" if ":" in server else f"http://{server}:{DEFAULT_PORT}"
 
 

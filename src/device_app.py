@@ -68,7 +68,12 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True  # edit the demo pages without restar
 PROFILE = _known.profile
 SERVER = "127.0.0.1:5000"
 HTTP = rq.Session()  # keep-alive to the scenario server
-MY_ADDR = None  # "ip:port" the scenario server can reach this device on
+MY_ADDR = None  # how the scenario server reaches this device: "ip:port", or a full base URL
+ADVERTISE_EXPLICIT = False  # True once --advertise / DEVICE_ADVERTISE has set MY_ADDR
+# Behind a load balancer the container cannot know its own public name. It can be read
+# off the proxy's headers, but those are caller-supplied, so only trust them where the
+# deployment says the proxy in front of us is ours.
+TRUST_PROXY_HOST = os.environ.get("TRUST_PROXY_HOST", "").lower() in ("1", "true", "yes")
 
 # ---------------------------------------------------------
 # Live device state (in memory only -- never written to disk)
@@ -84,6 +89,17 @@ _state = {
     "channel": None,  # public-channel view while signed in
     "listening": False,
 }
+
+
+@app.before_request
+def _learn_public_url():
+    """Learns this device's public base URL from the proxy, so the server can reach it."""
+    global MY_ADDR
+    if ADVERTISE_EXPLICIT or not TRUST_PROXY_HOST:
+        return
+    host = (request.headers.get("X-Forwarded-Host") or request.host or "").split(",")[0].strip()
+    if host:
+        MY_ADDR = f"{request.headers.get('X-Forwarded-Proto', 'https').split(',')[0].strip()}://{host}"
 
 
 def _classify(line):
@@ -571,20 +587,32 @@ def health():
 
 
 def main():
-    global SERVER, MY_ADDR
+    global SERVER, MY_ADDR, ADVERTISE_EXPLICIT
     parser = argparse.ArgumentParser(description="Device agent (SD_i) for one user")
     parser.add_argument("--profile", default="user_01", help="local profile name on this device")
     parser.add_argument("--port", type=int, default=5101)
     parser.add_argument("--server", default="127.0.0.1:5000", help="Scenario Server as IP or IP:PORT")
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument(
+        "--advertise",
+        default=os.environ.get("DEVICE_ADVERTISE"),
+        help="base URL the scenario server should use to reach this device, e.g. "
+        "http://alice:5101 in a container network or https://alice.example.com behind "
+        "a proxy. Defaults to this machine's address, which is right on a LAN but wrong "
+        "behind a load balancer, where the container cannot know its public name.",
+    )
     args = parser.parse_args()
     SERVER = args.server
 
     ip = lan_ip()
-    # The server reaches us on loopback when it runs on this laptop, on the LAN otherwise
-    same_host = SERVER.split(":")[0] in ("127.0.0.1", "localhost", ip)
-    MY_ADDR = f"{'127.0.0.1' if same_host else ip}:{args.port}"
+    if args.advertise:
+        MY_ADDR = args.advertise.rstrip("/")
+        ADVERTISE_EXPLICIT = True
+    else:
+        # The server reaches us on loopback when it runs on this laptop, on the LAN otherwise
+        same_host = SERVER.split(":")[0] in ("127.0.0.1", "localhost", ip)
+        MY_ADDR = f"{'127.0.0.1' if same_host else ip}:{args.port}"
 
     print("=" * 66)
     print(f"  Device agent SD_i  --  profile '{PROFILE}'")
