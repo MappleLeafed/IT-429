@@ -30,6 +30,7 @@ two users on one laptop never share stored values.
 """
 
 import argparse
+import base64
 import contextlib
 import io
 import logging
@@ -68,6 +69,8 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True  # edit the demo pages without restar
 PROFILE = _known.profile
 SERVER = "127.0.0.1:5000"
 HTTP = rq.Session()  # keep-alive to the scenario server
+BIO_MODE = "sim"  # "camera": real face from the browser's camera; "sim": seeded simulated face
+_camera = {"ready": False, "error": None}  # face models loaded and BCH decoder compiled
 MY_ADDR = None  # "ip:port" the scenario server can reach this device on
 
 # ---------------------------------------------------------
@@ -192,6 +195,9 @@ def _public_state():
         "busy": busy,
         "listening": listening,
         "defaults": _defaults(),
+        "bio_mode": BIO_MODE,
+        "camera_ready": _camera["ready"],
+        "camera_error": _camera["error"],
     }
 
 
@@ -284,6 +290,57 @@ def trace():
 # ---------------------------------------------------------
 # Protocol phases
 # ---------------------------------------------------------
+def _frames_from(body):
+    """Camera frames posted by the page (JPEG data URLs), decoded; None in simulated mode."""
+    if BIO_MODE != "camera":
+        return None
+    if not _camera["ready"]:
+        raise ValueError("The face models are still loading — try again in a few seconds")
+    import biometric_camera
+
+    frames = []
+    for url in body.get("frames") or []:
+        data = base64.b64decode(str(url).split(",", 1)[-1])
+        frames.append(biometric_camera.decode_jpeg(data))
+    if not frames:
+        raise ValueError("No camera frames were received")
+    return frames
+
+
+@app.route("/api/face/check", methods=["POST"])
+def face_check():
+    """Live feedback for the camera preview: is there a face, and where?"""
+    if BIO_MODE != "camera" or not _camera["ready"]:
+        return jsonify({"ok": False, "reason": "camera mode is not ready"})
+    import biometric_camera
+
+    try:
+        frame = _frames_from(request.get_json(force=True, silent=True) or {})[0]
+        face = biometric_camera.detect(frame)
+    except ValueError as e:
+        return jsonify({"ok": False, "reason": str(e)})
+    x, y, w, hgt = (float(v) for v in face[:4])
+    return jsonify(
+        {
+            "ok": True,
+            "box": [x, y, w, hgt],
+            "score": float(face[-1]),
+            "size": [frame.shape[1], frame.shape[0]],
+        }
+    )
+
+
+def _warm_up_camera():
+    """Downloads/loads the face models and compiles the BCH decoder in the background."""
+    try:
+        import biometric_camera
+
+        biometric_camera.warm_up()
+        _camera["ready"] = True
+    except Exception as e:  # noqa: BLE001
+        _camera["error"] = f"{type(e).__name__}: {e}"
+
+
 @app.route("/api/register", methods=["POST"])
 def register():
     body = request.get_json(force=True, silent=True) or {}
@@ -302,10 +359,15 @@ def register():
     ]
     if body.get("avatar_seed") not in (None, ""):
         extra += ["--avatar-seed", str(int(body["avatar_seed"]))]
+    args = _args("register", *extra)
+    try:
+        args.face_frames = _frames_from(body)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
 
     with traced() as events:
         try:
-            ok = client.run_register(_args("register", *extra))
+            ok = client.run_register(args)
         except Exception as e:  # noqa: BLE001
             events.append({"level": "error", "text": str(e), "t": time.time()})
             ok = False
@@ -335,10 +397,16 @@ def login():
             sent.update(kw["json"])
         return real_post(url, **kw)
 
+    args = _args("login", *extra)
+    try:
+        args.face_frames = _frames_from(body)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
     with traced() as events:
         client.requests.post = capture
         try:
-            session = client.run_login(_args("login", *extra))
+            session = client.run_login(args)
         except Exception as e:  # noqa: BLE001
             events.append({"level": "error", "text": str(e), "t": time.time()})
             session = False
@@ -571,15 +639,22 @@ def health():
 
 
 def main():
-    global SERVER, MY_ADDR
+    global SERVER, MY_ADDR, BIO_MODE
     parser = argparse.ArgumentParser(description="Device agent (SD_i) for one user")
     parser.add_argument("--profile", default="user_01", help="local profile name on this device")
     parser.add_argument("--port", type=int, default=5101)
     parser.add_argument("--server", default="127.0.0.1:5000", help="Scenario Server as IP or IP:PORT")
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument(
+        "--bio",
+        choices=["sim", "camera"],
+        default="sim",
+        help="camera: real face from the browser's webcam; sim: simulated face (default)",
+    )
     args = parser.parse_args()
     SERVER = args.server
+    BIO_MODE = args.bio
 
     ip = lan_ip()
     # The server reaches us on loopback when it runs on this laptop, on the LAN otherwise
@@ -593,8 +668,12 @@ def main():
     print(f"  Open on a phone     : http://{ip}:{args.port}   (same Wi-Fi)")
     print(f"  Scenario server     : {SERVER}")
     print(f"  Device storage      : {DATA_DIR}")
+    face = "real camera (models load in the background)" if BIO_MODE == "camera" else "simulated"
+    print(f"  Face                : {face}")
     print("=" * 66)
     threading.Thread(target=_heartbeat, daemon=True).start()
+    if BIO_MODE == "camera":
+        threading.Thread(target=_warm_up_camera, daemon=True).start()
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # the UI polls; keep the console readable
     serve(app, args.port, debug=args.debug)
 

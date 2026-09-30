@@ -21,13 +21,25 @@ import requests
 import storage
 from avatar_sim import AvatarConfig, capture_appearance
 from biometric_sim import create_biometric_template, rescan_biometric
-from config import DATA_DIR, DEFAULT_PORT, INTERACT_TIMEOUT, NONCE_LEN, TS_WINDOW
+from config import (
+    DATA_DIR,
+    DEFAULT_PORT,
+    FACE_BITS,
+    FACE_ENROL_FRAMES,
+    FACE_LOGIN_FRAMES,
+    INTERACT_TIMEOUT,
+    NONCE_LEN,
+    TS_WINDOW,
+)
 from crypto_utils import (
     FE_T,
     ECCurveSim,
     Gen_BIO,
+    Gen_FACE,
     Rep_BIO,
+    Rep_FACE,
     asym_DEC,
+    face_code_capacity,
     generate_random_nonce,
     h,
     mask,
@@ -76,6 +88,19 @@ def unlock_private_key(user, ID_i, PW_i, r_i):
     return ECCurveSim.deserialize_private_key(pem)
 
 
+def _face_frames(args, n_frames):
+    """Camera frames for this operation: handed in by the web demo, or grabbed from the webcam (--camera)."""
+    frames = getattr(args, "face_frames", None)
+    if frames:
+        return frames
+    if getattr(args, "camera", False):
+        import biometric_camera
+
+        print(f"  [+] Capturing {n_frames} frames from the webcam — look at the camera...")
+        return biometric_camera.capture_from_webcam(n_frames)
+    return None
+
+
 def run_register(args):
     url = f"{base_url(args.server)}/api/register"
 
@@ -91,21 +116,32 @@ def run_register(args):
     avatar_seed = args.avatar_seed if args.avatar_seed is not None else default_avatar_seed(avt_i)
     avatar = AvatarConfig.from_seed(avatar_seed)
 
-    # Biometric Capture: Simulate face embedding from camera
-    # Real pipeline: Camera -> Face Detection -> FaceNet/ArcFace -> 128-d vector -> Quantize -> 32 bytes
-    face_embedding, BIO_i = create_biometric_template(user_seed=args.bio_seed)
-
     print("\n--- [PHASE 2: REGISTRATION] ---")
     print(f"[*] Starting Registration for User: {ID_i} (profile '{args.user}')")
-    print(f"  [+] Captured Face Embedding: {face_embedding.shape[0]}-dim vector")
-    print(f"      Sample dims: [{', '.join(f'{v:.4f}' for v in face_embedding[:6])}...]")
-    print(f"      Quantized BIO_i (32 bytes): {BIO_i.hex()[:32]}...")
 
-    # Fuzzy Extractor: Gen(BIO_i) -> (r_i, sigma_i)
-    print(
-        "  [+] Running Fuzzy Extractor Gen(BIO_i) to derive Biometric Key (r_i) and Helper Data (sigma_i)..."
-    )
-    r_i, sigma_i = Gen_BIO(BIO_i)
+    frames = _face_frames(args, FACE_ENROL_FRAMES)
+    if frames:
+        # Real biometrics: camera -> face -> embedding -> face fuzzy extractor
+        import biometric_camera
+
+        try:
+            template = biometric_camera.template(frames)
+        except ValueError as e:
+            print(f"[ERROR] {e}")
+            return False
+        bio_mode = "camera"
+        print(f"  [+] Captured face from the camera: {len(frames)} frames -> 128-number embedding")
+        print("  [+] Fuzzy Extractor Gen(BIO_i) -> biometric key r_i + helper data sigma_i...")
+        r_i, sigma_i = Gen_FACE(template)
+    else:
+        # Simulated biometrics (biometric_sim.py): a seeded "face" vector
+        face_embedding, BIO_i = create_biometric_template(user_seed=args.bio_seed)
+        bio_mode = "sim"
+        print(f"  [+] Captured Face Embedding (simulated): {face_embedding.shape[0]}-dim vector")
+        print(f"      Sample dims: [{', '.join(f'{v:.4f}' for v in face_embedding[:6])}...]")
+        print(f"      Quantized BIO_i (32 bytes): {BIO_i.hex()[:32]}...")
+        print("  [+] Fuzzy Extractor Gen(BIO_i) -> biometric key r_i + helper data sigma_i...")
+        r_i, sigma_i = Gen_BIO(BIO_i)
     print(f"      r_i (biometric key): {r_i.hex()[:16]}...")
 
     # Random selection
@@ -177,10 +213,12 @@ def run_register(args):
         "enc_sk_i": sym_ENC(sk_storage_key(ID_i, PW_i, r_i), ECCurveSim.serialize_private_key(sk_i)).hex(),
         # The user's own avatar design (public: it is rendered to everyone in the scene)
         "avatar": avatar.to_dict(),
-        # Simulation-only: store the embedding seed so login can re-generate
-        # the same "face" with noise. In real life, the camera re-captures.
-        "_sim_embedding_seed": args.bio_seed,
+        # Which fuzzy extractor sigma_i belongs to: "camera" (real face) or "sim"
+        "bio_mode": bio_mode,
     }
+    if bio_mode == "sim":
+        # Simulation-only: the seed lets login re-generate the same "face" with noise
+        profile["_sim_embedding_seed"] = args.bio_seed
     with storage.lock:  # read-modify-write of the device's profile file
         db = load_client_db()
         db[args.user] = profile
@@ -217,24 +255,37 @@ def run_login(args):
     ID_i = args.id
     PW_i = args.pw
 
-    # Biometric Re-capture: Simulate noisy face re-scan
-    # In reality: Camera -> Face Detection -> FaceNet -> 128-d vector (slightly different due to noise)
-    embedding_seed = args.bio_seed if args.bio_seed is not None else user["_sim_embedding_seed"]
-    original_embedding, original_bio = create_biometric_template(user_seed=embedding_seed)
-    noisy_embedding, noisy_bio, byte_errors, cosine_sim = rescan_biometric(original_embedding)
-
-    print("  [+] Biometric Re-scan (simulating noisy face capture)...")
-    print(f"      Original quantized: {original_bio.hex()[:32]}...")
-    print(f"      Re-scan quantized:  {noisy_bio.hex()[:32]}...")
-    # Diagnostics only: a real device never sees the enrolled template, so the
-    # Fuzzy Extractor alone decides whether the re-scan is close enough.
-    print(f"      [sim] Byte errors vs enrolment: {byte_errors}/32  (RS tolerance: <={FE_T})")
-    print(f"      [sim] Cosine similarity: {cosine_sim:.6f}  (same person: >0.85)")
-
-    # Fuzzy Extractor: Rep(BIO'_i, sigma_i) -> r'_i
-    print("  [+] Running Fuzzy Extractor Rep(BIO'_i, sigma_i) to reproduce Biometric Key (r_i)...")
+    sigma_i = bytes.fromhex(user["sigma_i"])
     try:
-        r_i = Rep_BIO(noisy_bio, bytes.fromhex(user["sigma_i"]))
+        if user.get("bio_mode") == "camera":
+            # Real biometrics: a fresh capture of the face
+            import biometric_camera
+
+            frames = _face_frames(args, FACE_LOGIN_FRAMES)
+            if not frames:
+                print(
+                    "[ERROR] This profile was enrolled with a camera: log in with --camera (or the web demo)"
+                )
+                return False
+            print(f"  [+] Captured face from the camera: {len(frames)} frames")
+            print("  [+] Running Fuzzy Extractor Rep(BIO'_i, sigma_i) to reproduce Biometric Key (r_i)...")
+            r_i = Rep_FACE(biometric_camera.template(frames), sigma_i)
+            bio_note = f"camera, up to {face_code_capacity()} of {FACE_BITS} bits may differ"
+        else:
+            # Simulated biometrics: re-scan the seeded "face" with noise
+            embedding_seed = args.bio_seed if args.bio_seed is not None else user["_sim_embedding_seed"]
+            original_embedding, original_bio = create_biometric_template(user_seed=embedding_seed)
+            noisy_embedding, noisy_bio, byte_errors, cosine_sim = rescan_biometric(original_embedding)
+            print("  [+] Biometric Re-scan (simulating noisy face capture)...")
+            print(f"      Original quantized: {original_bio.hex()[:32]}...")
+            print(f"      Re-scan quantized:  {noisy_bio.hex()[:32]}...")
+            # Diagnostics only: a real device never sees the enrolled template, so the
+            # Fuzzy Extractor alone decides whether the re-scan is close enough.
+            print(f"      [sim] Byte errors vs enrolment: {byte_errors}/32  (RS tolerance: <={FE_T})")
+            print(f"      [sim] Cosine similarity: {cosine_sim:.6f}  (same person: >0.85)")
+            print("  [+] Running Fuzzy Extractor Rep(BIO'_i, sigma_i) to reproduce Biometric Key (r_i)...")
+            r_i = Rep_BIO(noisy_bio, sigma_i)
+            bio_note = f"{byte_errors}/{FE_T} bytes"
     except ValueError as e:
         print(f"[ERROR] {e}")
         print("        Biometric does not match the enrolled template. Aborting login.")
@@ -321,7 +372,7 @@ def run_login(args):
     print("\n[SUCCESS] Login & Mutual Auth Complete!")
     print(f"  - Computation Time: {(comp_time_1 + comp_time_2) * 1000:.2f} ms")
     print(f"  - Network/Server Time: {net_time * 1000:.2f} ms")
-    print(f"  - Biometric Errors Tolerated: {byte_errors}/{FE_T} bytes")
+    print(f"  - Biometric: {bio_note}")
     print(f"  - Established Session Key (SK): {SK[:16]}...")
     # In-memory session state for the avatar authentication phase
     return {
@@ -590,6 +641,11 @@ def parse_args(argv):
         type=int,
         default=None,
         help="Simulated face identity (register: default 42; login: default = enrolled face)",
+    )
+    parser.add_argument(
+        "--camera",
+        action="store_true",
+        help="use the webcam for the face (real biometrics) instead of --bio-seed",
     )
     parser.add_argument("--peer", help="interact: avatar to authenticate with (initiator)")
     parser.add_argument("--listen", action="store_true", help="interact: wait for a request (responder)")

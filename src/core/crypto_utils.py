@@ -172,6 +172,88 @@ def Rep_BIO(bio_data_noisy, sigma_i):
 
 
 # ---------------------------------------------------------
+# Fuzzy Extractor for real face embeddings (Gen & Rep)
+# ---------------------------------------------------------
+# A face embedding from a camera is a 128-number vector (biometric_camera.py).
+# Two captures of the same face differ a little in every dimension, so byte-level
+# Reed-Solomon (above) does not fit. Instead, a fuzzy commitment over bits:
+#   Gen: keep the FACE_BITS dimensions furthest from the population average
+#        (their positions are public helper data), turn each into one bit, and
+#        XOR the bits with a random BCH codeword c.  r_i = h(c).
+#   Rep: re-read those dimensions from a new capture, XOR with the sketch, and
+#        let the BCH decoder correct up to t flipped bits to get c back.
+# sigma_i = FACE_MAGIC || positions (FACE_BITS bytes) || sketch (packed bits)
+FACE_MAGIC = b"F1"
+_bch = None
+
+
+def _face_code():
+    """BCH(FACE_BITS, FACE_BCH_K) code; built on first use (galois is only needed for camera mode)."""
+    global _bch
+    if _bch is None:
+        import galois
+
+        from config import FACE_BCH_K, FACE_BITS
+
+        _bch = galois.BCH(FACE_BITS, FACE_BCH_K)
+    return _bch
+
+
+def face_code_capacity():
+    """Number of flipped bits the face fuzzy extractor tolerates."""
+    return _face_code().t
+
+
+def Gen_FACE(template):
+    """
+    Enrolls a centred face template (1-D array, see biometric_camera.template).
+
+    Returns:
+        (r_i, sigma_i): the 32-byte biometric key and the public helper data.
+    """
+    import numpy as np
+
+    code = _face_code()
+    GF = code.field  # GF(2)
+    positions = np.argsort(-np.abs(template))[: code.n].astype(np.uint8)
+    bits = GF((template[positions] > 0).astype(np.uint8))
+    message = GF(np.frombuffer(os.urandom(code.k), dtype=np.uint8) & 1)
+    codeword = code.encode(message)
+    sketch = bits + codeword  # addition in GF(2) is XOR
+    r_i = hashlib.sha256(np.packbits(np.asarray(codeword)).tobytes()).digest()
+    sigma_i = FACE_MAGIC + positions.tobytes() + np.packbits(np.asarray(sketch)).tobytes()
+    return r_i, sigma_i
+
+
+def Rep_FACE(template, sigma_i):
+    """
+    Reproduces r_i from a new capture. Raises ValueError if more than t bits differ
+    (a different face, or a capture too unlike the enrolment).
+    """
+    import numpy as np
+
+    code = _face_code()
+    if not sigma_i.startswith(FACE_MAGIC):
+        raise ValueError("Helper data is not for the face fuzzy extractor")
+    body = sigma_i[len(FACE_MAGIC) :]
+    positions = np.frombuffer(body[: code.n], dtype=np.uint8)
+    sketch_bits = np.unpackbits(np.frombuffer(body[code.n :], dtype=np.uint8))[: code.n]
+    GF = code.field  # GF(2)
+    bits = GF((template[positions] > 0).astype(np.uint8))
+    noisy_codeword = bits + GF(sketch_bits)
+    message, n_errors = code.decode(noisy_codeword, errors=True)
+    if n_errors < 0:
+        raise ValueError("Fuzzy Extractor Error: face does not match the enrolled face.")
+    codeword = code.encode(message)
+    return hashlib.sha256(np.packbits(np.asarray(codeword)).tobytes()).digest()
+
+
+def is_face_helper(sigma_i):
+    """True if sigma_i was produced by Gen_FACE (camera), False for the simulated Gen_BIO."""
+    return sigma_i.startswith(FACE_MAGIC)
+
+
+# ---------------------------------------------------------
 # Symmetric Encryption ENC / DEC
 # ---------------------------------------------------------
 def derive_symmetric_key(key_material):

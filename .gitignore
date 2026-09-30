@@ -13,3 +13,5 @@ bench/results/
 _preview_*.png
 _demo_transfer.tgz
 
+# Face models (downloaded on first use by src/core/biometric_camera.py)
+models/
