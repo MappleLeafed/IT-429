@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>First-Image Auth · Live Console</title>
+<title>FirstFrame · Live Console</title>
 <style>
   :root{
     --bg:#0a0e16; --panel:#111827; --panel2:#0d1320; --line:#222c40; --ink:#e9edf5; --ink2:#98a3b9; --muted:#5b667e;
@@ -62,8 +62,15 @@
 
   /* ---------- layout ---------- */
   main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;padding:14px 14px 14px 20px;
-    height:calc(100% - 64px)}
-  body.presenting main{height:calc(100% - 128px)}
+    height:calc(100% - 64px - 30px)}
+  body.presenting main{height:calc(100% - 128px - 30px)}
+  .brand h1 .nm{background:linear-gradient(90deg,#8fd3ff,#c3a8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .brand h1 small{font-weight:500;color:var(--ink2);font-size:12.5px;margin-left:6px}
+  footer{position:fixed;left:0;right:0;bottom:0;height:30px;display:flex;align-items:center;justify-content:center;gap:10px;
+    padding:0 16px;font-size:11.5px;color:var(--ink2);border-top:1px solid var(--line);background:rgba(10,14,22,.92);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  footer a{color:var(--c);text-decoration:none} footer a:hover{text-decoration:underline}
+  footer .sep{color:var(--muted)}
   .panel{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:16px;min-height:0}
   .ptitle{display:flex;align-items:center;gap:10px;padding:12px 16px 0;font-size:11px;color:var(--ink2);
     text-transform:uppercase;letter-spacing:.09em;font-weight:700}
@@ -128,6 +135,14 @@
   .nt2{position:absolute;font-size:10.5px;color:var(--ink2);white-space:nowrap;transform-origin:50% 0;
     animation:fade .3s .4s both}
   .nt2.bad{color:var(--bad);font-weight:600}
+  /* time: offset from the start of the phase (left margin) and measured durations (on the arrow) */
+  .tm{position:absolute;left:-14px;top:4px;font:10px var(--mono);color:var(--muted);white-space:nowrap;
+    padding:1px 5px;border-radius:5px;background:rgba(10,14,22,.8);cursor:default}
+  .row.note .tm,.row.big .tm{top:10px}
+  .tb{font:600 10.5px var(--mono);color:var(--ink);white-space:nowrap;padding:1px 7px;border-radius:999px;
+    background:color-mix(in srgb,var(--ac) 22%,var(--bg));border:1px solid color-mix(in srgb,var(--ac) 55%,transparent);
+    animation:pop .3s .5s both}
+  .tb:empty{display:none}
   @keyframes fly{from{left:0;opacity:1}90%{opacity:1}to{left:calc(100% - 10px);opacity:0}}
   @keyframes flyr{from{left:calc(100% - 10px);opacity:1}90%{opacity:1}to{left:0;opacity:0}}
   @keyframes fade{from{opacity:0}to{opacity:1}}
@@ -233,8 +248,8 @@
 <header>
   <div class="brand">
     <div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M12 3l7 3v6c0 4.2-3 7.6-7 9-4-1.4-7-4.8-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
-    <div><h1>Avatar Authentication via First-Image Commitments</h1>
-      <div class="sub"><span data-plain="Live view of the metaverse server" data-paper="Live console · scenario server">Live view of the metaverse server</span> <span id="sid" class="mono"></span></div></div>
+    <div><h1><span class="nm">FirstFrame</span><small>avatar authentication console</small></h1>
+      <div class="sub">IT-429 Number Theory and Cryptography · Course Project <span id="sid" class="mono" hidden></span></div></div>
   </div>
   <div class="steps" id="steps"></div>
   <div class="conn"><span class="dot" id="dot"></span><span id="stat">connecting…</span></div>
@@ -292,6 +307,11 @@
     </section>
   </aside>
 </main>
+
+<footer title="Implements Chen et al., “Privacy-Preserving Avatar Authentication in the Metaverse via First-Image Commitments”, IEEE IoT Journal, 2026">
+  <span>© 2026 FirstFrame</span><span class="sep">|</span><span>Developers: Aryan Deshmukh <a href="https://github.com/MappleLeafed" target="_blank" rel="noopener">@MappleLeafed</a> · Utkarsh Shukla <a href="https://github.com/Shukla070" target="_blank" rel="noopener">@Shukla070</a> · Aaryan Reddy <a href="https://github.com/lichtbach7" target="_blank" rel="noopener">@lichtbach7</a></span>
+  <span class="sep">|</span><span>IT-429 Number Theory and Cryptography · Course Project</span>
+</footer>
 
 <div id="ovl"></div>
 <div id="toasts"></div>
@@ -351,7 +371,23 @@ let queue = [];            // events waiting to be animated
 let lastId = 0, speed = 1, lastPhase = null;
 let allEvents = [];        // every event since load (presenter checks)
 let devices = {}, sceneNow = {}, forged = new Set(), verified = {};
-const pendingKeys = {};    // fp -> {row, avt}
+const pendingKeys = {};
+const handshakeStart = {}; // "A>B" -> server time the first avatar message of a handshake was sent
+let phaseStart = null;     // server time the current phase band started
+let lastAt = null;         // server time of the previous drawn step
+const ms = v => v < 10 ? v.toFixed(1) + ' ms' : v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(2) + ' s';
+function clock(at){ const d = new Date(at * 1000); return d.toLocaleTimeString('en-GB', {hour12: false}) + '.' + String(d.getMilliseconds()).padStart(3, '0'); }
+function gutter(ev){
+  if (!ev.at || phaseStart == null) return '';
+  return `<div class="tm" title="server clock ${clock(ev.at)}">+${(ev.at - phaseStart).toFixed(3)} s</div>`;
+}
+function badgeText(ev){
+  // Server replies: how long the server worked on the request.
+  // Everything else: time since the previous step (the sender's processing + the network).
+  if (ev.server_ms != null) return `⏱ server took ${ms(ev.server_ms)}`;
+  if (lastAt != null && ev.at != null && ev.at >= lastAt) return `⏱ +${ms((ev.at - lastAt) * 1000)}`;
+  return '';
+}    // fp -> {row, avt}
 
 /* ================= lanes ================= */
 function laneOrder(){
@@ -418,9 +454,10 @@ function rowFor(ev){
     const tilt = Math.atan2(dy, Math.abs(dx)) * 180 / Math.PI * Math.sign(dx);   // text stays readable
     const xm = (x1 + x2) / 2, ym = (Y1 + Y2) / 2;
     const label = `<div class="lbl2" style="left:${xm}px;top:${ym - 6}px;transform:translate(-50%,-100%) rotate(${tilt}deg)">
-      <b>${esc(T(ev))}</b>${fields}</div>`;
+      <b>${esc(T(ev))}</b>${fields}<span class="tb">${esc(badgeText(ev))}</span></div>`;
     const note = nt ? `<div class="nt2 ${ev.ok ? '' : 'bad'}" style="left:${xm}px;top:${ym + 6}px;transform:translate(-50%,0) rotate(${tilt}deg)">${ev.ok ? '' : '✖ '}${esc(nt)}</div>` : '';
-    return `<div class="row msg" style="--ac:${ac}">${label}
+    if (/^1 · /.test(ev.title) && ev.via) handshakeStart[`${ev.from}>${ev.to}`] = ev.at;
+    return `<div class="row msg" data-id="${ev.id}" style="--ac:${ac}">${gutter(ev)}${label}
       <svg class="sl ${ev.via ? 'dash' : ''}" width="${W}" height="84" style="--len:${len}">
         <line x1="${x1}" y1="${Y1}" x2="${hx}" y2="${hy}"/><polygon points="${head}"/></svg>
       <div class="pk2" style="offset-path:path('M ${x1} ${Y1} L ${x2} ${Y2}')"></div>
@@ -432,7 +469,7 @@ function rowFor(ev){
     const bad = !ev.ok || ev.kind === 'attack';
     const ac = ev.kind === 'attack' ? 'var(--v)' : (ev.ok ? col : 'var(--bad)');
     const icon = ev.kind === 'attack' ? '⚔ ' : (ev.ok ? '' : '✖ ');
-    return `<div class="row note" style="--ac:${ac}"><div class="pill ${bad && ev.kind !== 'attack' ? 'bad' : ''}" style="${place(x)}">
+    return `<div class="row note" style="--ac:${ac}">${gutter(ev)}<div class="pill ${bad && ev.kind !== 'attack' ? 'bad' : ''}" style="${place(x)}">
       <b>${icon}${esc(T(ev))}</b>${N(ev) ? `<small>${esc(N(ev))}</small>` : ''}</div></div>`;
   }
   if (ev.kind === 'scene'){
@@ -459,7 +496,7 @@ function draw(ev, animate){
   const flow = $('#flow');
   if (!played.length || flow.querySelector('.empty')) flow.innerHTML = '';
   let html = '';
-  if (ev.phase !== lastPhase && ev.kind !== 'scene'){ html += bandFor(ev.phase); lastPhase = ev.phase; }
+  if (ev.phase !== lastPhase && ev.kind !== 'scene'){ html += bandFor(ev.phase); lastPhase = ev.phase; phaseStart = ev.at; lastAt = null; }
   if (ev.kind === 'outcome' && ev.ok && ev.fp && pendingKeys[ev.fp]) html = '';
   // Merge the second half of a successful key agreement into one bar
   if (ev.kind === 'outcome' && ev.ok && ev.fp && pendingKeys[ev.fp]){
@@ -467,15 +504,28 @@ function draw(ev, animate){
     const bar = flow.querySelector(`.row[data-fp="${CSS.escape(ev.fp)}"] .keybar`);
     if (bar){ bar.innerHTML = paper
       ? `🔑 SK<sub>ij</sub> agreed · ${esc(prev.avt)} ⇄ ${esc(ev.from)} <code>fp ${esc(ev.fp.slice(0, 8))} = ${esc(ev.fp.slice(0, 8))}</code>`
-      : `🔑 ${esc(prev.avt)} and ${esc(ev.from)} trust each other · shared secret key agreed <code>fingerprints match</code>`; bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; }
+      : `🔑 ${esc(prev.avt)} and ${esc(ev.from)} trust each other · shared secret key agreed <code>fingerprints match</code>`;
+      const t0 = handshakeStart[`${prev.avt}>${ev.from}`] ?? handshakeStart[`${ev.from}>${prev.avt}`];
+      if (t0 != null) bar.insertAdjacentHTML('beforeend', `<code>⏱ handshake ${ms((ev.at - t0) * 1000)}</code>`);
+      bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; keepInside(bar); }
     return;
   }
   const row = rowFor(ev);
   if (!row && !html) return;
   flow.insertAdjacentHTML('beforeend', html + (row || ''));
+  if (ev.kind !== 'scene') lastAt = ev.at;
+  const bar = flow.lastElementChild && flow.lastElementChild.querySelector('.keybar');
+  if (bar) keepInside(bar);
   if (ev.kind === 'outcome' && ev.ok && ev.fp) pendingKeys[ev.fp] = {avt: ev.from};
   if (!animate) flow.querySelectorAll('.row:last-child *').forEach(n => n.style.animation = 'none');
   flow.scrollTop = flow.scrollHeight;
+}
+function keepInside(el){
+  // Wide bars centred between two lanes can spill past the panel edge: shift them back in
+  // (layout sizes, not getBoundingClientRect: the bar may still be scaling in)
+  const W = el.parentElement.clientWidth, cx = parseFloat(el.style.left) / 100 * W, half = el.offsetWidth / 2;
+  const shift = cx - half < 8 ? 8 - (cx - half) : cx + half > W - 8 ? W - 8 - (cx + half) : 0;
+  el.style.transform = shift ? `translateX(calc(-50% + ${shift}px))` : 'translateX(-50%)';
 }
 function rowWidth(){
   const f = $('#flow');
@@ -484,6 +534,7 @@ function rowWidth(){
 let resizeTimer = null;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 200); });
 function redraw(){
+  phaseStart = null; lastAt = null;
   const flow = $('#flow');
   flow.innerHTML = ''; lastPhase = null;
   for (const k in pendingKeys) delete pendingKeys[k];
