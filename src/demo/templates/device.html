@@ -104,11 +104,11 @@
       <div class="sub"><span class="dot" id="netdot"></span><span id="netmsg">checking…</span></div></div>
     <span class="badge" id="hdrbadge">not registered</span>
   </div>
-  <div class="stepper"><div class="st" id="st1">① Sign up</div><div class="st" id="st2">② Log in</div><div class="st" id="st3">③ Authenticate</div></div>
+  <div class="stepper"><div class="st" id="st1">① Register</div><div class="st" id="st2">② Login</div><div class="st" id="st3">③ Authenticate</div></div>
 </header>
 
 <section class="card" id="c-register" hidden>
-  <h2><span>Step 1</span> · Sign up</h2>
+  <h2><span>Step 1</span> · Registration</h2>
   <div class="av">
     <div class="avatar"><img id="reg-preview" alt="avatar preview"></div>
     <div style="min-width:0;flex:1">
@@ -121,32 +121,32 @@
   </div>
   <label for="r-id">Username</label><input id="r-id" autocomplete="off">
   <label for="r-pw">Password</label><input id="r-pw" autocomplete="off">
-  <div class="bio-sim"><label for="r-bio">Face scan <span style="color:var(--muted)">(simulated camera — a number stands for your face)</span></label><input id="r-bio" type="number" inputmode="numeric"></div>
+  <div class="bio-sim"><label for="r-bio">Biometric <span style="color:var(--muted)">(simulated — a seed stands for your face)</span></label><input id="r-bio" type="number" inputmode="numeric"></div>
   <div class="cam-slot" data-card="register"></div>
-  <div class="hint" id="r-hint">Everything is prefilled for the demo. Your password, face scan and keys never leave this device.</div>
+  <div class="hint" id="r-hint">Fields are prefilled for the demo. Your password, biometric and private key never leave this device.</div>
   <button id="r-go">Register with the scenario server</button>
 </section>
 
 <section class="card" id="c-login" hidden>
-  <h2><span>Step 2</span> · Log in</h2>
+  <h2><span>Step 2</span> · Login</h2>
   <div class="av">
     <div class="avatar"><img id="login-avatar" alt="your avatar"></div>
     <dl class="kv" id="login-stored"></dl>
   </div>
   <label for="l-id">Username</label><input id="l-id" autocomplete="off">
   <label for="l-pw">Password</label><input id="l-pw" autocomplete="off">
-  <div class="bio-sim"><label for="l-bio">Face scan <span style="color:var(--muted)">(leave blank = your own face; type another number = someone else)</span></label>
+  <div class="bio-sim"><label for="l-bio">Biometric <span style="color:var(--muted)">(blank = your enrolled face; another seed = a different person)</span></label>
   <input id="l-bio" type="number" inputmode="numeric" placeholder="your face"></div>
   <div class="cam-slot" data-card="login"></div>
-  <div class="hint" id="l-hint">Try a wrong password or someone else's face: this device refuses it before anything is sent.</div>
+  <div class="hint" id="l-hint">Try a wrong password or a different biometric: the device rejects it locally, before anything is transmitted.</div>
   <button id="l-go">Log in</button>
 </section>
 
 <section class="card" id="c-scene" hidden>
-  <h2><span>Step 3</span> · Verify another avatar</h2>
+  <h2><span>Step 3</span> · Avatar authentication</h2>
   <div class="status" id="istatus"></div>
   <div class="scene" id="scene-list"></div>
-  <div class="hint">You're in the metaverse scene and answer other avatars automatically. Tap <b>Authenticate</b> to check that another avatar is who it claims to be.</div>
+  <div class="hint">Your avatar is in the scene and responds to authentication requests automatically. Tap <b>Authenticate</b> to verify another avatar.</div>
   <button class="ghost" id="s-logout">Log out</button>
 </section>
 
@@ -187,13 +187,13 @@ function overlay(kind, icon, title, sub, fp, ms){
 $('#ovl').onclick = () => $('#ovl').classList.remove('show');
 
 const REASONS = [
-  [/Timestamp expired|not fresh/i, 'the message was too old'],
-  [/Integrity Check/i, 'Wrong password or face'],
-  [/Fuzzy Extractor/i, "Face scan didn't match"],
+  [/Timestamp expired|not fresh/i, 'timestamp expired'],
+  [/Integrity Check/i, 'Local credential check failed'],
+  [/Fuzzy Extractor/i, 'Biometric mismatch'],
   [/No face found/i, 'No face found — look at the camera'],
-  [/MS[56] mismatch/i, "that avatar couldn't prove it's the one that registered"],
-  [/Timed out/i, 'the other avatar did not answer'],
-  [/already registered/i, 'that avatar name is already taken'],
+  [/MS[56] mismatch/i, 'proof invalid — not the registered avatar'],
+  [/Timed out/i, 'no response (timeout)'],
+  [/already registered/i, 'avatar already registered'],
   [/not visible in the scene/i, 'that avatar is not in the scene'],
 ];
 function plainReason(t){
@@ -210,11 +210,11 @@ function renderLog(events){
 }
 async function refreshLog(){ try { renderLog(await (await fetch('/api/trace')).json()); } catch (e){} }
 
-const STORED_NAMES = {HID_i: 'Pseudonym', sigma_i: 'Face helper data', avt_i: 'Avatar',
-  HRID_i: 'Locked server ID', HD1: 'Locked login secret', UG_i: 'Password check'};
+const STORED_NAMES = {HID_i: 'Pseudonym', sigma_i: 'Helper data', avt_i: 'Avatar',
+  HRID_i: 'Masked server ID', HD1: 'Masked login secret', UG_i: 'Integrity check value'};
 function storedList(stored){
   if (!stored) return '';
-  return '<dt style="grid-column:1/-1;color:var(--ink);font-family:ui-sans-serif,system-ui;margin-bottom:2px">Kept on this device (locked with your password + face)</dt>' +
+  return '<dt style="grid-column:1/-1;color:var(--ink);font-family:ui-sans-serif,system-ui;margin-bottom:2px">Stored on this device (masked with your password and biometric key)</dt>' +
     ['HID_i', 'sigma_i', 'avt_i', 'HRID_i', 'HD1', 'UG_i']
     .map(k => `<dt title="${k}">${STORED_NAMES[k]}</dt><dd>${esc(k === 'avt_i' ? stored[k] : shortHex(stored[k], 6))}</dd>`).join('');
 }
@@ -281,8 +281,8 @@ function placeCamera(s){
   const slot = document.querySelector(`.cam-slot[data-card="${card}"]`);
   if (cam.parentElement !== slot) slot.appendChild(cam);
   cam.hidden = false;
-  $('#r-hint').textContent = 'Look at the camera: 5 photos of your face are taken. They are turned into a key on this device and never sent anywhere.';
-  $('#l-hint').textContent = 'Look at the camera to log in. Ask someone else to sit in front of it, or type a wrong password, and this device refuses before anything is sent.';
+  $('#r-hint').textContent = 'Look at the camera: 5 frames are captured and converted into a biometric key on this device. Images are never transmitted.';
+  $('#l-hint').textContent = 'Look at the camera to log in. A different person, or a wrong password, is rejected locally before anything is transmitted.';
   startCamera();
 }
 setInterval(faceCheck, 700);
@@ -300,10 +300,10 @@ function statusLine(it, s){
   if (it && it.status === 'running')
     return ['run', `<span class="spin"></span>${it.role === 'listen' ? 'Answering ' + esc(it.peer || 'a request') + '…' : 'Authenticating ' + esc(it.peer) + '…'}`];
   if (it && it.status === 'success')
-    return ['ok', `✔ You and ${esc(it.peer || '?')} verified each other and share a secret key <code>${esc(it.fp)}</code>`];
+    return ['ok', `✔ Mutually authenticated with ${esc(it.peer || '?')} · session key <code>${esc(it.fp)}</code>`];
   if (it && it.status === 'failed')
     return ['bad', `✖ ${esc(plainReason(it.error))}`];
-  return ['', s.listening ? '● In the scene — waiting for requests, or pick someone below' : 'Not in the scene'];
+  return ['', s.listening ? '● In the scene — listening for authentication requests' : 'Not in the scene'];
 }
 
 function paint(s){
@@ -334,8 +334,8 @@ function paint(s){
   if (lastOutcome === null) lastOutcome = key;          // first paint: don't replay old results
   else if (key > lastOutcome){
     lastOutcome = key;
-    if (it.status === 'success') overlay('gold', '🔑', 'Verified each other',
-      `${it.peer} proved it looks exactly like it did when it registered — and so did you. You now share a secret key.`, 'key fingerprint ' + esc(it.fp), 5000);
+    if (it.status === 'success') overlay('gold', '🔑', 'Mutually authenticated',
+      `You and ${it.peer} each proved your appearance matches your first-image commitment. Session key established.`, 'key fingerprint ' + esc(it.fp), 5000);
     else overlay('bad', '⛔', 'Impersonation detected', plainReason(it.error), null, 7000);
     refreshLog();
   }
@@ -388,8 +388,8 @@ $('#r-go').onclick = async () => {
     avatar: $('#r-avatar').value.trim(), avatar_seed: $('#r-seed').value, bio_seed: $('#r-bio').value || 42, frames});
   btn.disabled = false; btn.textContent = 'Register with the scenario server';
   renderLog(data.trace);
-  if (data.ok) overlay('good', '✔', 'Signed up', 'The server took a snapshot of your avatar and locked away a secret fingerprint of it.');
-  else overlay('bad', '✖', 'Sign-up refused', plainReason(data.error || (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop()));
+  if (data.ok) overlay('good', '✔', 'Registered', 'The server captured your avatar and stored its first-image commitment.');
+  else overlay('bad', '✖', 'Registration rejected', plainReason(data.error || (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop()));
   getState();
 };
 $('#l-go').onclick = async () => {
@@ -401,8 +401,8 @@ $('#l-go').onclick = async () => {
   btn.disabled = false; btn.textContent = 'Log in';
   renderLog(data.trace);
   const err = (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop() || '';
-  if (data.ok) overlay('good', '✔', 'Logged in', 'You and the server checked each other and agreed on a secret session key. Your avatar is now in the scene.');
-  else if (/Integrity|Fuzzy|No face/.test(err)) overlay('bad', '🛡', 'Stopped on this device', plainReason(err) + ' — nothing was sent to the server.');
+  if (data.ok) overlay('good', '✔', 'Logged in', 'Mutual authentication with the server complete; session key established. Your avatar is now in the scene.');
+  else if (/Integrity|Fuzzy|No face/.test(err)) overlay('bad', '🛡', 'Rejected locally', plainReason(err) + ' — nothing was transmitted.');
   else if (data.error) overlay('bad', '✖', 'Login failed', plainReason(data.error));
   else overlay('bad', '✖', 'Login failed', plainReason(err));
   $('#l-pw').value = STATE && STATE.defaults ? STATE.defaults.pw : ''; $('#l-bio').value = '';
