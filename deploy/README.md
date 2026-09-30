@@ -46,6 +46,57 @@ cold start does not stall on a download.
 This is the reason the deployment needs HTTPS: browsers only open a camera in a
 secure context, so `BIO_MODE=camera` cannot work over plain HTTP on a LAN address.
 
+## Deploy from GitHub (no Docker on your laptop)
+
+The repository builds and deploys itself. Actions tab -> **Deploy to AWS** ->
+*Run workflow*. Nothing is installed locally and nothing is built on your
+machine.
+
+- **First time:** tick **create**. It builds, pushes, and creates the three
+  services, then prints their URLs and ARNs.
+- **After that:** leave it unticked. It builds, pushes, and rolls the existing
+  services onto the new image.
+
+Images are tagged with the commit as well as `latest`, so an update is a real
+change rather than a hope that the task pulls again, and a rollback is one tag
+away.
+
+### One-time AWS setup
+
+GitHub authenticates with OIDC: it proves who it is and assumes a role in your
+account for the few minutes a run takes. No AWS keys are stored in the
+repository, which matters more than usual in a project about not leaking
+secrets.
+
+1. **IAM -> Identity providers -> Add provider -> OpenID Connect**
+   - Provider URL `https://token.actions.githubusercontent.com`
+   - Audience `sts.amazonaws.com`
+
+2. **IAM -> Roles -> Create role -> Web identity**, pick that provider and
+   audience, and restrict it to this repository — edit the trust policy so the
+   condition reads:
+
+   ```json
+   "StringLike": {
+     "token.actions.githubusercontent.com:sub": "repo:MappleLeafed/IT-429:*"
+   }
+   ```
+
+   Without that condition any repository on GitHub could assume the role.
+
+3. Attach permissions for ECR and ECS. `AmazonEC2ContainerRegistryPowerUser`
+   plus `AmazonECS_FullAccess` is the quick way; narrower is better if you have
+   the patience.
+
+4. Repository **Settings -> Secrets and variables -> Actions**:
+   - secret `AWS_ROLE_ARN` — the role's ARN
+   - after the first `create` run, variables `SERVER_SERVICE_ARN`,
+     `ALICE_SERVICE_ARN`, `BOB_SERVICE_ARN` from the run's log
+
+## Deploy from a laptop instead
+
+Only if you would rather not use Actions; it needs Docker locally.
+
 ## Deploy
 
 ```bash
