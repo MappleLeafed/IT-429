@@ -1,0 +1,114 @@
+# Builds the demo image and pushes it to Amazon ECR, on GitHub's machines.
+#
+# The point is that nothing here needs Docker on your laptop. Run it from the
+# Actions tab: "Run workflow".
+#
+#   create = false (default)  build, push, and roll the existing services onto
+#                             the new image (needs the three *_SERVICE_ARN
+#                             repository variables)
+#   create = true             build, push, and create the three services for
+#                             the first time; it prints the ARNs to save as
+#                             those variables
+#
+# Authentication is OIDC: GitHub proves who it is and assumes a role in your
+# account for a few minutes. No AWS keys are stored in this repository.
+# deploy/README.md has the one-time setup.
+
+name: Deploy to AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      create:
+        description: "Create the three services (first deployment only)"
+        type: boolean
+        default: false
+      region:
+        description: "AWS region"
+        type: string
+        default: ap-south-1
+      bio_mode:
+        description: "Face capture on the devices: sim or camera"
+        type: choice
+        options: [sim, camera]
+        default: sim
+
+permissions:
+  id-token: write      # required for OIDC
+  contents: read
+
+env:
+  ECR_REPOSITORY: metaverse-auth
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Assume the deployment role
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ inputs.region }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Ensure the repository exists
+        run: |
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 \
+            || aws ecr create-repository --repository-name "$ECR_REPOSITORY" >/dev/null
+
+      # Tagged with the commit as well as latest, so a rollback is a tag away and
+      # an update is a real change rather than a hope that the task pulls again.
+      - name: Build and push
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_REPOSITORY:${GITHUB_SHA::12}"
+          docker build --platform linux/amd64 -t "$IMAGE" -t "$REGISTRY/$ECR_REPOSITORY:latest" .
+          docker push "$IMAGE"
+          docker push "$REGISTRY/$ECR_REPOSITORY:latest"
+          echo "uri=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Create the services (first deployment)
+        if: ${{ inputs.create }}
+        env:
+          IMAGE: ${{ steps.image.outputs.uri }}
+          BIO_MODE: ${{ inputs.bio_mode }}
+        run: ./deploy/deploy-aws.sh "${{ inputs.region }}"
+
+      - name: Roll the services onto the new image
+        if: ${{ !inputs.create }}
+        env:
+          IMAGE: ${{ steps.image.outputs.uri }}
+        run: |
+          set -eu
+          roll () {  # arn  port  label
+            [ -n "$1" ] || { echo "no ARN set for $3 -- skipping"; return 0; }
+            echo "rolling $3 ..."
+            aws ecs update-express-gateway-service \
+              --region "${{ inputs.region }}" \
+              --service-arn "$1" \
+              --primary-container "image=$IMAGE,containerPort=$2" \
+              --query 'service.serviceUrl' --output text
+          }
+          roll "${{ vars.SERVER_SERVICE_ARN }}" 5000 server
+          roll "${{ vars.ALICE_SERVICE_ARN }}"  5101 alice
+          roll "${{ vars.BOB_SERVICE_ARN }}"    5102 bob
+
+      - name: Summary
+        run: |
+          {
+            echo "### Image"
+            echo '`${{ steps.image.outputs.uri }}`'
+            if [ "${{ inputs.create }}" = "true" ]; then
+              echo "Services created. Save the three ARNs above as repository"
+              echo "variables SERVER_SERVICE_ARN, ALICE_SERVICE_ARN, BOB_SERVICE_ARN,"
+              echo "then pin each service to one task (ECS console, Auto scaling,"
+              echo "minimum and maximum 1)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
