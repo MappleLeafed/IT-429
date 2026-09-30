@@ -76,6 +76,23 @@
     border-radius:999px;background:rgba(10,14,22,.75);color:var(--ink2);border:1px solid var(--line)}
   .cam .st.ok{color:var(--ok);border-color:rgba(53,212,154,.6)} .cam .st.bad{color:var(--gold);border-color:rgba(255,204,77,.5)}
   .cam .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+  /* local storage */
+  .st-path{font:11px var(--mono);color:var(--muted);margin-bottom:10px;overflow-wrap:anywhere}
+  .sto{width:100%;border-collapse:collapse;font-size:12px}
+  .sto td{padding:6px 8px 6px 0;border-bottom:1px solid rgba(34,44,64,.7);vertical-align:top}
+  .sto tr:last-child td{border-bottom:0}
+  .sto .k{font:600 11.5px var(--mono);color:var(--c);white-space:nowrap}
+  .sto .d{color:var(--ink2);font-size:11.5px}
+  .sto .v{font:11px var(--mono);color:var(--ink);overflow-wrap:anywhere;cursor:pointer}
+  .sto .v.open{color:var(--gold)}
+  .sto .sz{font:10.5px var(--mono);color:var(--muted);white-space:nowrap;text-align:right}
+  .sto .tag{display:inline-block;font:700 9.5px ui-sans-serif,system-ui;letter-spacing:.05em;padding:1px 6px;border-radius:5px;margin-left:6px}
+  .tag.pub{color:var(--ink2);border:1px solid var(--line)} .tag.mask{color:var(--gold);border:1px solid rgba(255,204,77,.45)}
+  .tag.enc{color:var(--ok);border:1px solid rgba(53,212,154,.45)} .tag.sim{color:var(--muted);border:1px dashed var(--line)}
+  .why{font-size:12px;color:var(--ink2);margin-top:12px;line-height:1.55}
+  .why b{color:var(--ink)}
+  pre.raw{font:11px/1.5 var(--mono);background:#0a0f19;border:1px solid var(--line);border-radius:10px;padding:10px;
+    max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
   /* network traffic */
   .never{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--ink2);margin-bottom:12px}
   .never code{font-size:11px;padding:2px 8px;border-radius:6px;color:var(--ok);background:rgba(53,212,154,.1);
@@ -166,6 +183,17 @@
   <button class="ghost" id="s-logout">Log out</button>
 </section>
 
+<section class="card" id="c-store" hidden>
+  <h2>Local storage · what this device keeps on disk</h2>
+  <div class="st-path" id="st-path"></div>
+  <table class="sto" id="st-table"></table>
+  <div class="why">Not stored anywhere: your <b>username</b>, <b>password</b>, <b>biometric</b> and <b>biometric key r_i</b>.
+    Without them the masked values cannot be unmasked and the private key cannot be decrypted — a stolen copy of this
+    file is not enough to log in.</div>
+  <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--ink2)">Raw file contents (JSON)</summary>
+    <pre class="raw" id="st-raw"></pre></details>
+</section>
+
 <section class="card" id="c-wire">
   <h2>Network traffic · what this device sends and receives</h2>
   <div class="never">Never leaves this device:
@@ -225,6 +253,52 @@ function plainReason(t){
   return t;
 }
 
+/* ================= local storage ================= */
+const STORED = {   // field -> [kind, description]
+  HID_i: ['pub', 'Pseudonym h(ID ‖ r ‖ x1) — the same value is on the blockchain'],
+  sigma_i: ['pub', 'Fuzzy-extractor helper data — public, reveals nothing about r_i on its own'],
+  avt_i: ['pub', 'Avatar ID'],
+  HRID_i: ['mask', 'Server-side identifier RID_i, masked with h(ID ‖ PW ‖ r_i)'],
+  HD1: ['mask', 'Login secret D1, masked with h(ID ‖ PW ‖ r_i)'],
+  UG_i: ['mask', 'Integrity check value h(RID ‖ D1 ‖ PW ‖ r_i ‖ avt) — verifies password + biometric locally'],
+  enc_sk_i: ['enc', 'Private key sk_i, AES-GCM encrypted under a key derived from (ID, PW, r_i)'],
+  avatar: ['pub', 'Avatar design parameters — public, rendered to everyone in the scene'],
+  bio_mode: ['pub', 'Which biometric was enrolled: camera (real face) or sim'],
+  _sim_embedding_seed: ['sim', 'Simulation only: seed of the simulated face (not part of the scheme)'],
+};
+const KIND = {pub: 'public', mask: 'masked', enc: 'encrypted', sim: 'simulation'};
+let storeSig = null;
+function valueOf(v){ return typeof v === 'object' ? JSON.stringify(v) : String(v); }
+function sizeOf(k, v){
+  const t = valueOf(v);
+  return /^[0-9a-f]+$/.test(t) && t.length > 16 ? bytes(t.length / 2) : bytes(t.length);
+}
+async function refreshStorage(){
+  try {
+    const d = await (await fetch('/api/storage')).json();
+    const sig = JSON.stringify(d.record);
+    if (!d.record){ $('#c-store').hidden = true; storeSig = null; return; }
+    $('#c-store').hidden = false;
+    $('#st-path').textContent = `${d.path} · ${bytes(d.bytes)}`;
+    if (sig === storeSig) return;
+    storeSig = sig;
+    const order = [...Object.keys(STORED).filter(k => k in d.record), ...Object.keys(d.record).filter(k => !(k in STORED))];
+    $('#st-table').innerHTML = order.map(k => [k, d.record[k]]).map(([k, v]) => {
+      const [kind, desc] = STORED[k] || ['pub', ''];
+      const full = valueOf(v), short = full.length > 26 ? full.slice(0, 22) + '…' : full;
+      return `<tr><td class="k">${esc(k)}<span class="tag ${kind}">${KIND[kind]}</span></td>
+        <td><div class="d">${esc(desc)}</div><div class="v" title="click to show the full value" data-full="${esc(full)}" data-short="${esc(short)}">${esc(short)}</div></td>
+        <td class="sz">${sizeOf(k, v)}</td></tr>`;
+    }).join('');
+    document.querySelectorAll('#st-table .v').forEach(el => el.onclick = () => {
+      const open = el.classList.toggle('open');
+      el.textContent = open ? el.dataset.full : el.dataset.short;
+    });
+    $('#st-raw').textContent = JSON.stringify(d.record, null, 2);
+  } catch (e){}
+}
+setInterval(refreshStorage, 3000);
+
 /* ================= network traffic ================= */
 const FIELD = {
   HID_i: 'pseudonym', HID_j: 'pseudonym', PK_i: 'public key', PK: 'public key', HID: 'pseudonym',
@@ -263,6 +337,7 @@ async function refreshWire(){
 }
 setInterval(refreshWire, 800);
 refreshWire();
+refreshStorage();
 
 function renderLog(events){
   const box = $('#log');
@@ -450,6 +525,7 @@ $('#r-go').onclick = async () => {
     avatar: $('#r-avatar').value.trim(), avatar_seed: $('#r-seed').value, bio_seed: $('#r-bio').value || 42, frames});
   btn.disabled = false; btn.textContent = 'Register with the scenario server';
   renderLog(data.trace);
+  refreshStorage();
   if (data.ok) overlay('good', '✔', 'Registered', 'The server captured your avatar and stored its first-image commitment.');
   else overlay('bad', '✖', 'Registration rejected', plainReason(data.error || (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop()));
   getState();

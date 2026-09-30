@@ -283,6 +283,19 @@ def state():
     return jsonify(_public_state())
 
 
+@app.route("/api/storage")
+def storage_view():
+    """This device's own stored record, exactly as saved in its local database file."""
+    path = client.CLIENT_DB_FILE
+    return jsonify(
+        {
+            "path": os.path.abspath(path),
+            "bytes": os.path.getsize(path) if os.path.exists(path) else 0,
+            "record": _profile(),
+        }
+    )
+
+
 @app.route("/api/wire")
 def wire():
     """Protocol messages this device sent and received (see wire_tap.py)."""
