@@ -35,6 +35,7 @@ services:
       SERVER: server:5000
       # How the server reaches this device for the replay demo. Inside the compose
       # network that is the service name; behind a proxy, set the public https URL.
+      BIO_MODE: sim          # set to "camera" for real webcam faces (needs HTTPS)
       DEVICE_ADVERTISE: http://alice:5101
     ports: ["5101:5101"]
     volumes: ["alice-data:/data"]
@@ -47,6 +48,7 @@ services:
       PROFILE: bob
       PORT: "5102"
       SERVER: server:5000
+      BIO_MODE: sim          # set to "camera" for real webcam faces (needs HTTPS)
       DEVICE_ADVERTISE: http://bob:5102
     ports: ["5102:5102"]
     volumes: ["bob-data:/data"]

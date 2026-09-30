@@ -72,11 +72,11 @@ ok = True
 try:
     shutil.rmtree(DATA, ignore_errors=True)
     os.makedirs(DATA, exist_ok=True)
-    spawn(["src/server.py", "--port", str(SP)], "srv.log")
+    spawn(["src/demo/console.py", "--port", str(SP)], "srv.log")
     wait(f"http://127.0.0.1:{SP}/api/ping", "scenario server")
     spawn(
         [
-            "src/device_app.py",
+            "src/demo/device_app.py",
             "--profile",
             "alice",
             "--port",
@@ -90,7 +90,7 @@ try:
     )
     spawn(
         [
-            "src/device_app.py",
+            "src/demo/device_app.py",
             "--profile",
             "bob",
             "--port",
@@ -160,7 +160,8 @@ try:
     obs = get(SP, "/api/observer")
     print(
         f"[8] observer: {len(obs['blockchain'])} ledger entries, "
-        f"{len(obs['server_db'])} server records, {len(obs['events'])} wire events"
+        f"{len(obs['server_db'])} server records, "
+        f"{len(get(SP, '/api/demo/events')['events'])} protocol events"
     )
     print(f"    server stores per user: {obs['server_fields']}")
     leaked = [f for f in obs["server_fields"] if f in obs["never_stored"]]

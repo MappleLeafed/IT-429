@@ -24,9 +24,17 @@ SESSION_TTL = 3600
 # avatar-to-avatar authentication, in seconds
 INTERACT_TIMEOUT = 30
 
+# Real (camera) biometrics -- see biometric_camera.py and crypto_utils.Gen_FACE
+# Face models (OpenCV model zoo), downloaded on first use; git-ignored
+MODELS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "models"))
+FACE_BITS = 63  # reliable embedding dimensions kept per user = BCH code length
+FACE_BCH_K = 16  # BCH(63, 16) corrects up to 11 flipped bits
+FACE_ENROL_FRAMES = 5  # frames averaged at registration
+FACE_LOGIN_FRAMES = 3  # frames averaged at login
+
 # Persistent state (databases, simulated blockchain, server keys).
 # METAVERSE_AUTH_DATA_DIR overrides the location (the test suite uses a temp dir).
 DATA_DIR = os.path.abspath(
-    os.environ.get("METAVERSE_AUTH_DATA_DIR") or os.path.join(os.path.dirname(__file__), "..", "data")
+    os.environ.get("METAVERSE_AUTH_DATA_DIR") or os.path.join(os.path.dirname(__file__), "..", "..", "data")
 )
 os.makedirs(DATA_DIR, exist_ok=True)

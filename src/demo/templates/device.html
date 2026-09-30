@@ -64,6 +64,13 @@
   .ln.phase{color:var(--c);font-weight:700;margin-top:8px;text-transform:uppercase;font-size:10.5px;letter-spacing:.06em}
   .ln.op{color:var(--ink2)} .ln.detail,.ln.result{color:var(--muted);padding-left:12px}
   .ln.success{color:var(--ok);font-weight:700} .ln.error{color:var(--bad);font-weight:700} .ln.warn{color:var(--gold)}
+  /* camera */
+  .cam{position:relative;border-radius:14px;overflow:hidden;background:#000;margin-top:12px;aspect-ratio:4/3;border:1px solid var(--line)}
+  .cam video,.cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  .cam .st{position:absolute;left:10px;bottom:10px;right:10px;text-align:center;font-size:12.5px;font-weight:700;padding:6px 10px;
+    border-radius:999px;background:rgba(10,14,22,.75);color:var(--ink2);border:1px solid var(--line)}
+  .cam .st.ok{color:var(--ok);border-color:rgba(53,212,154,.6)} .cam .st.bad{color:var(--gold);border-color:rgba(255,204,77,.5)}
+  .cam .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
   /* result overlay */
   #ovl{position:fixed;inset:0;display:none;place-items:center;background:rgba(4,7,12,.78);backdrop-filter:blur(6px);z-index:20;padding:16px}
   #ovl.show{display:grid}
@@ -108,8 +115,9 @@
   </div>
   <label for="r-id">Username</label><input id="r-id" autocomplete="off">
   <label for="r-pw">Password</label><input id="r-pw" autocomplete="off">
-  <label for="r-bio">Face scan <span style="color:var(--muted)">(simulated camera — a number stands for your face)</span></label><input id="r-bio" type="number" inputmode="numeric">
-  <div class="hint">Everything is prefilled for the demo. Your password, face scan and keys never leave this device.</div>
+  <div class="bio-sim"><label for="r-bio">Face scan <span style="color:var(--muted)">(simulated camera — a number stands for your face)</span></label><input id="r-bio" type="number" inputmode="numeric"></div>
+  <div class="cam-slot" data-card="register"></div>
+  <div class="hint" id="r-hint">Everything is prefilled for the demo. Your password, face scan and keys never leave this device.</div>
   <button id="r-go">Register with the scenario server</button>
 </section>
 
@@ -121,9 +129,10 @@
   </div>
   <label for="l-id">Username</label><input id="l-id" autocomplete="off">
   <label for="l-pw">Password</label><input id="l-pw" autocomplete="off">
-  <label for="l-bio">Face scan <span style="color:var(--muted)">(leave blank = your own face; type another number = someone else)</span></label>
-  <input id="l-bio" type="number" inputmode="numeric" placeholder="your face">
-  <div class="hint">Try a wrong password or someone else's face: this device refuses it before anything is sent.</div>
+  <div class="bio-sim"><label for="l-bio">Face scan <span style="color:var(--muted)">(leave blank = your own face; type another number = someone else)</span></label>
+  <input id="l-bio" type="number" inputmode="numeric" placeholder="your face"></div>
+  <div class="cam-slot" data-card="login"></div>
+  <div class="hint" id="l-hint">Try a wrong password or someone else's face: this device refuses it before anything is sent.</div>
   <button id="l-go">Log in</button>
 </section>
 
@@ -143,6 +152,12 @@
 </div>
 
 <div id="ovl"></div>
+<div class="cam" id="cam" hidden>
+  <video id="cam-video" autoplay playsinline muted></video>
+  <canvas id="cam-box"></canvas>
+  <div class="flash" id="cam-flash"></div>
+  <div class="st" id="cam-status">Starting camera…</div>
+</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -163,6 +178,7 @@ const REASONS = [
   [/Timestamp expired|not fresh/i, 'the message was too old'],
   [/Integrity Check/i, 'Wrong password or face'],
   [/Fuzzy Extractor/i, "Face scan didn't match"],
+  [/No face found/i, 'No face found — look at the camera'],
   [/MS[56] mismatch/i, "that avatar couldn't prove it's the one that registered"],
   [/Timed out/i, 'the other avatar did not answer'],
   [/already registered/i, 'that avatar name is already taken'],
@@ -191,6 +207,74 @@ function storedList(stored){
     .map(k => `<dt title="${k}">${STORED_NAMES[k]}</dt><dd>${esc(k === 'avt_i' ? stored[k] : shortHex(stored[k], 6))}</dd>`).join('');
 }
 
+/* ================= real camera (device started with --bio camera) ================= */
+let camOn = false, camStarting = false, checking = false;
+const camMode = () => STATE && STATE.bio_mode === 'camera';
+function camStatus(cls, text){ const e = $('#cam-status'); e.className = 'st ' + cls; e.textContent = text; }
+async function startCamera(){
+  if (camOn || camStarting) return;
+  camStarting = true;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      throw new Error('This page must be opened as http://127.0.0.1 (browsers only allow the camera on localhost or https)');
+    const stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480, facingMode: 'user'}, audio: false});
+    $('#cam-video').srcObject = stream; camOn = true;
+  } catch (e){ camStatus('bad', 'Camera unavailable: ' + (e.message || e)); }
+  camStarting = false;
+}
+function grab(width, quality){
+  const v = $('#cam-video');
+  if (!v.videoWidth) return null;
+  const c = document.createElement('canvas');
+  c.width = width; c.height = Math.round(width * v.videoHeight / v.videoWidth);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', quality);
+}
+async function captureFrames(n){
+  const frames = [];
+  for (let i = 0; i < n; i++){
+    const f = grab(640, 0.9); if (f) frames.push(f);
+    const fl = $('#cam-flash'); fl.style.opacity = .35; setTimeout(() => fl.style.opacity = 0, 120);
+    await new Promise(r => setTimeout(r, 180));
+  }
+  return frames;
+}
+async function faceCheck(){
+  if (checking || !camOn || $('#cam').hidden) return;
+  if (!STATE.camera_ready){ camStatus('', STATE.camera_error ? 'Face models failed: ' + STATE.camera_error : 'Loading face models… (first time takes a moment)'); return; }
+  checking = true;
+  try {
+    const frame = grab(320, 0.7);
+    if (frame){
+      const r = await (await fetch('/api/face/check', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({frames: [frame]})})).json();
+      const cv = $('#cam-box'), v = $('#cam-video'), ctx = cv.getContext('2d');
+      cv.width = v.clientWidth; cv.height = v.clientHeight; ctx.clearRect(0, 0, cv.width, cv.height);
+      if (r.ok){
+        const sx = cv.width / r.size[0], sy = cv.height / r.size[1], [x, y, w, h] = r.box;
+        ctx.strokeStyle = '#35d49a'; ctx.lineWidth = 3; ctx.shadowColor = '#35d49a'; ctx.shadowBlur = 12;
+        ctx.strokeRect(x * sx, y * sy, w * sx, h * sy);
+        camStatus('ok', '✓ Face found — ready');
+      } else camStatus('bad', 'No face — look at the camera, face well lit');
+    }
+  } catch (e){}
+  checking = false;
+}
+function placeCamera(s){
+  const cam = $('#cam');
+  document.querySelectorAll('.bio-sim').forEach(n => n.hidden = camMode());
+  if (!camMode()){ cam.hidden = true; return; }
+  const card = !s.registered ? 'register' : (!s.logged_in ? 'login' : null);
+  if (!card){ cam.hidden = true; return; }
+  const slot = document.querySelector(`.cam-slot[data-card="${card}"]`);
+  if (cam.parentElement !== slot) slot.appendChild(cam);
+  cam.hidden = false;
+  $('#r-hint').textContent = 'Look at the camera: 5 photos of your face are taken. They are turned into a key on this device and never sent anywhere.';
+  $('#l-hint').textContent = 'Look at the camera to log in. Ask someone else to sit in front of it, or type a wrong password, and this device refuses before anything is sent.';
+  startCamera();
+}
+setInterval(faceCheck, 700);
+
 function prefill(d){
   if (prefilled || !d) return;
   prefilled = true;
@@ -213,6 +297,7 @@ function statusLine(it, s){
 function paint(s){
   STATE = s;
   prefill(s.defaults);
+  placeCamera(s);
   $('#c-register').hidden = s.registered;
   $('#c-login').hidden = !s.registered || s.logged_in;
   $('#c-scene').hidden = !s.logged_in;
@@ -283,9 +368,12 @@ $('#r-shuffle').onclick = () => { $('#r-seed').value = Math.floor(Math.random() 
 $('#r-seed').oninput = updatePreview;
 
 $('#r-go').onclick = async () => {
-  const btn = $('#r-go'); btn.disabled = true; btn.textContent = 'Registering…';
+  const btn = $('#r-go'); btn.disabled = true;
+  let frames;
+  if (camMode()){ btn.textContent = 'Taking 5 photos — look at the camera…'; frames = await captureFrames(5); }
+  btn.textContent = 'Registering…';
   const {data} = await post('/api/register', {id: $('#r-id').value.trim(), pw: $('#r-pw').value,
-    avatar: $('#r-avatar').value.trim(), avatar_seed: $('#r-seed').value, bio_seed: $('#r-bio').value || 42});
+    avatar: $('#r-avatar').value.trim(), avatar_seed: $('#r-seed').value, bio_seed: $('#r-bio').value || 42, frames});
   btn.disabled = false; btn.textContent = 'Register with the scenario server';
   renderLog(data.trace);
   if (data.ok) overlay('good', '✔', 'Signed up', 'The server took a snapshot of your avatar and locked away a secret fingerprint of it.');
@@ -293,13 +381,17 @@ $('#r-go').onclick = async () => {
   getState();
 };
 $('#l-go').onclick = async () => {
-  const btn = $('#l-go'); btn.disabled = true; btn.textContent = 'Authenticating…';
-  const {data} = await post('/api/login', {id: $('#l-id').value.trim(), pw: $('#l-pw').value, bio_seed: $('#l-bio').value});
+  const btn = $('#l-go'); btn.disabled = true;
+  let frames;
+  if (camMode()){ btn.textContent = 'Scanning your face…'; frames = await captureFrames(3); }
+  btn.textContent = 'Authenticating…';
+  const {data} = await post('/api/login', {id: $('#l-id').value.trim(), pw: $('#l-pw').value, bio_seed: $('#l-bio').value, frames});
   btn.disabled = false; btn.textContent = 'Log in';
   renderLog(data.trace);
   const err = (data.trace || []).filter(e => e.level === 'error').map(e => e.text).pop() || '';
   if (data.ok) overlay('good', '✔', 'Logged in', 'You and the server checked each other and agreed on a secret session key. Your avatar is now in the scene.');
-  else if (/Integrity|Fuzzy/.test(err)) overlay('bad', '🛡', 'Stopped on this device', plainReason(err) + ' — nothing was sent to the server.');
+  else if (/Integrity|Fuzzy|No face/.test(err)) overlay('bad', '🛡', 'Stopped on this device', plainReason(err) + ' — nothing was sent to the server.');
+  else if (data.error) overlay('bad', '✖', 'Login failed', plainReason(data.error));
   else overlay('bad', '✖', 'Login failed', plainReason(err));
   $('#l-pw').value = STATE && STATE.defaults ? STATE.defaults.pw : ''; $('#l-bio').value = '';
   getState();

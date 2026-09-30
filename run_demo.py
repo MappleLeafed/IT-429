@@ -13,6 +13,7 @@ Two laptops on the same Wi-Fi / hotspot:
 
 Other options:
     python run_demo.py --users alice bob carol     # more users
+    python run_demo.py --bio camera                # real faces from the webcam
     python run_demo.py --port 5000 --device-port 5101
 
 Each device agent is the user's own smart device SD_i: it holds that user's
@@ -35,7 +36,7 @@ import time
 import requests
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
 from serve import lan_ip  # noqa: E402
 
 procs = []
@@ -98,6 +99,12 @@ def main():
     ap.add_argument("--device-port", type=int, default=5101, help="first device agent port")
     ap.add_argument("--data-dir", default=os.path.join(ROOT, "data"))
     ap.add_argument("--fresh", action="store_true", help="wipe this laptop's demo state before starting")
+    ap.add_argument(
+        "--bio",
+        choices=["sim", "camera"],
+        default="sim",
+        help="camera: users log in with their real face via the webcam; sim: simulated faces (default)",
+    )
     args = ap.parse_args()
 
     run_server = args.role in ("all", "server")
@@ -135,16 +142,25 @@ def main():
     signal.signal(signal.SIGTERM, stop)
 
     if run_server:
-        spawn([os.path.join("src", "server.py"), "--port", str(args.port)], "server", args.data_dir)
+        spawn([os.path.join("src", "demo", "console.py"), "--port", str(args.port)], "server", args.data_dir)
         wait_up(f"http://127.0.0.1:{args.port}/api/ping", "scenario server")
     elif not wait_up(f"http://{server_addr}/api/ping", "scenario server", timeout=6):
         print("    Check the IP, that the server laptop is running, and its Windows Firewall prompt.")
+
+    if run_devices and args.bio == "camera":
+        try:
+            import biometric_camera
+            import cv2  # noqa: F401
+            import galois  # noqa: F401
+        except ImportError as e:
+            sys.exit(f"Camera mode needs extra packages ({e.name}): pip install -r requirements.txt")
+        biometric_camera.ensure_models()  # ~37 MB once, from the OpenCV model zoo
 
     if run_devices:
         for i, user in enumerate(args.users):
             spawn(
                 [
-                    os.path.join("src", "device_app.py"),
+                    os.path.join("src", "demo", "device_app.py"),
                     "--profile",
                     user,
                     "--port",
@@ -153,6 +169,8 @@ def main():
                     server_addr,
                     "--data-dir",
                     args.data_dir,
+                    "--bio",
+                    args.bio,
                 ],
                 user,
                 args.data_dir,
@@ -174,6 +192,9 @@ def main():
         for i, user in enumerate(args.users):
             print(f"  {user + ' device':<24} http://127.0.0.1:{args.device_port + i}")
         print(f"  Scenario server          {server_addr}")
+    if run_devices and args.bio == "camera":
+        print("\n  Faces: REAL CAMERA. Open the device pages as http://127.0.0.1:<port> on this laptop")
+        print("  (browsers only allow the camera on localhost). First start loads the models (~10 s).")
     print("\n  Tip: press 'Presenter' on the console for a guided walkthrough.")
     print(f"  State in {os.path.abspath(args.data_dir)}   |   Ctrl-C to stop\n{line}\n")
 

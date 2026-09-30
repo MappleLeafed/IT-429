@@ -35,6 +35,17 @@ Console at <http://localhost:5000>, Alice at <http://localhost:5101>, Bob at
 <http://localhost:5102>. Walk the demo once. If it works there it will work on
 Fargate; if it does not, fix it locally where the loop is seconds, not minutes.
 
+## Real faces
+
+The device agents run with simulated faces by default. To use the webcam, set
+`BIO_MODE=camera` on the alice and bob services (or `--bio camera` locally). The
+two OpenCV face models are baked into the image at build time rather than
+downloaded on first use, so a task with no outbound internet still works and a
+cold start does not stall on a download.
+
+This is the reason the deployment needs HTTPS: browsers only open a camera in a
+secure context, so `BIO_MODE=camera` cannot work over plain HTTP on a LAN address.
+
 ## Deploy
 
 ```bash

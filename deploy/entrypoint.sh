@@ -8,12 +8,13 @@ PORT="${PORT:-5000}"
 if [ "$ROLE" = "device" ]; then
     : "${PROFILE:?ROLE=device needs PROFILE, e.g. alice}"
     : "${SERVER:?ROLE=device needs SERVER, e.g. server:5000}"
-    exec python src/device_app.py \
+    exec python src/demo/device_app.py \
         --profile "$PROFILE" \
         --port "$PORT" \
         --server "$SERVER" \
+        --bio "${BIO_MODE:-sim}" \
         ${DEVICE_ADVERTISE:+--advertise "$DEVICE_ADVERTISE"} \
         --data-dir /data
 fi
 
-exec python src/server.py --port "$PORT"
+exec python src/demo/console.py --port "$PORT"

@@ -20,11 +20,18 @@ reaches the blockchain.
 | IV-D Avatar-to-avatar authentication (D3–D8, MS5/MS6, SK_ij) | `server.py`, `mobile_client_sim.py` | done |
 | VI Performance evaluation (Tables III–IX, Figs. 5–6) | `bench/` | done |
 
-Supporting simulations:
-- **Biometrics** (`biometric_sim.py`): face embeddings (128-d) quantized to 32 bytes; a
-  Reed-Solomon code-offset fuzzy extractor (`crypto_utils.Gen_BIO/Rep_BIO`) tolerates up
-  to 10 byte errors. Genuine re-scans are rejected ~0.7% of the time, impostors never
-  (`eval/biometric_roc.py`).
+Biometrics, two interchangeable modes:
+- **Real face from a camera** (`biometric_camera.py`, `--bio camera`): OpenCV's YuNet finds
+  and aligns the face, SFace turns it into a 128-number embedding, averaged over 5 frames at
+  sign-up and 3 at login. A fuzzy commitment (`crypto_utils.Gen_FACE/Rep_FACE`) keeps the 63
+  most reliable dimensions as bits and corrects up to 11 flipped bits with a BCH(63,16)
+  code. On 40 people (Olivetti faces) it accepted 120/120 genuine logins and 0/400
+  impostors. Images never leave the user's device.
+- **Simulated face** (`biometric_sim.py`, the default): seeded face vectors with noise; a
+  Reed-Solomon fuzzy extractor (`Gen_BIO/Rep_BIO`) tolerates 10 byte errors. Used by the
+  tests and whenever no camera is available.
+
+Other supporting simulations:
 - **Avatars** (`avatar_sim.py`): parametric avatars (geometry, texture, shading,
   accessories) rendered to deterministic appearance bytes `Img_i`; `forge_appearance()`
   models deepfake reconstructions.
@@ -32,27 +39,39 @@ Supporting simulations:
 
 ## Layout
 
+The code is split in two. **`src/core/` is the paper's scheme** and runs on its own
+(protocol server + command-line client). **`src/demo/` is the web demo** built on top
+of it; core never imports anything from demo.
+
 ```
-src/
-  config.py            shared constants (SID_j, nonce size, time windows, data dir)
-  crypto_utils.py      h(), masking, fuzzy extractor, AES-GCM, ECIES, EC helpers
-  biometric_sim.py     simulated face capture and noisy re-scan
-  avatar_sim.py        avatar model and appearance capture
-  blockchain_sim.py    simulated ledger
-  server.py            Scenario Server SS_j (Flask)
-  mobile_client_sim.py user device SD_i (CLI)
-  reset_state.py       wipe databases, ledger and server keys
-  device_app.py        demo: one user's device (web UI over mobile_client_sim)
-  demo_events.py       demo: turns server traffic into animated protocol events
-  avatar_render.py     demo: draws avatars as SVG
-  serve.py             runs the web apps (waitress, keep-alive)
-  templates/           console (index.html) and device page (device.html)
-run_demo.py            starts the demo (one laptop, or --role server / devices)
-tools/demo_check.py    headless end-to-end check of the demo
-tests/                 pytest suite (45 tests: primitives, every phase, attack cases)
-bench/                 Section VI evaluation scripts
-eval/biometric_roc.py  fuzzy-extractor FRR/FAR calibration
-data/                  runtime state (git-ignored)
+src/core/                 THE PAPER'S SCHEME — read this
+  crypto_utils.py         h(), masking, fuzzy extractor, AES-GCM, ECIES, EC helpers
+  server.py               Scenario Server SS_j: registration, login, avatar-auth support
+  mobile_client_sim.py    user device SD_i: the client side of every phase (CLI)
+  config.py               shared constants (SID_j, nonce size, time windows, data dir)
+  biometric_camera.py     real face: camera -> YuNet -> SFace embedding -> template
+  biometric_sim.py        simulated face capture and noisy re-scan
+  face_population_mean.json  public parameter of the face fuzzy extractor
+  avatar_sim.py           avatar model and appearance capture (Img_i)
+  blockchain_sim.py       simulated ledger of (HID_i, PK_i)
+  storage.py              locked JSON file storage
+  serve.py                runs a web app (waitress) and finds the LAN IP
+  reset_state.py          wipe databases, ledger and server keys
+
+src/demo/                 THE WEB DEMO — needed to run it, not to understand the scheme
+  console.py              server + live console page, event stream, attack buttons
+  device_app.py           one user's device as a web page (calls mobile_client_sim)
+  demo_events.py          turns server traffic into the animated protocol diagram
+  avatar_render.py        draws avatars as pictures
+  templates/              console (index.html) and device page (device.html)
+
+run_demo.py               starts the demo (one laptop, or --role server / devices)
+tests/                    pytest suite (47 tests: primitives, every phase, attacks)
+tools/demo_check.py       headless end-to-end check of the demo
+tools/face_check.py       webcam self-check for the real face biometrics
+models/                   face models, downloaded on first camera run (git-ignored)
+bench/, eval/             Section VI performance evaluation (optional)
+data/                     runtime state (git-ignored)
 ```
 
 ## Quick start (Windows)
@@ -81,13 +100,13 @@ venv\Scripts\python -m pip install -r requirements.txt
 Clear any state left over from an older version of the code:
 
 ```bash
-venv\Scripts\python src\reset_state.py
+venv\Scripts\python src\core\reset_state.py
 ```
 
 ### 2. Start the server (terminal 1)
 
 ```bash
-venv\Scripts\python src\server.py
+venv\Scripts\python src\core\server.py
 ```
 
 Leave it running. It prints the laptop's LAN IP, which a phone on the same Wi-Fi can use.
@@ -98,17 +117,17 @@ Options: `--port` (default 5000), `--debug`.
 The server address is `IP` or `IP:PORT`.
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py register 127.0.0.1 --user alice --id alice --pw pa --avatar AvtA --bio-seed 1
+venv\Scripts\python src\core\mobile_client_sim.py register 127.0.0.1 --user alice --id alice --pw pa --avatar AvtA --bio-seed 1
 ```
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py register 127.0.0.1 --user bob --id bob --pw pb --avatar AvtB --bio-seed 2
+venv\Scripts\python src\core\mobile_client_sim.py register 127.0.0.1 --user bob --id bob --pw pb --avatar AvtB --bio-seed 2
 ```
 
 ### 4. Login and mutual authentication (Phase IV-C)
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py login 127.0.0.1 --user alice --id alice --pw pa
+venv\Scripts\python src\core\mobile_client_sim.py login 127.0.0.1 --user alice --id alice --pw pa
 ```
 
 To see a failure, try `--pw wrong` (wrong password) or `--bio-seed 7` (someone else's face).
@@ -120,13 +139,13 @@ This needs two terminals running together.
 **Terminal 2** — Bob waits for a request:
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py interact 127.0.0.1 --user bob --id bob --pw pb --listen
+venv\Scripts\python src\core\mobile_client_sim.py interact 127.0.0.1 --user bob --id bob --pw pb --listen
 ```
 
 **Terminal 3** — Alice starts the interaction (within 30 seconds of Bob starting):
 
 ```bash
-venv\Scripts\python src\mobile_client_sim.py interact 127.0.0.1 --user alice --id alice --pw pa --peer AvtB
+venv\Scripts\python src\core\mobile_client_sim.py interact 127.0.0.1 --user alice --id alice --pw pa --peer AvtB
 ```
 
 Both windows print `[SUCCESS]` and the same `SK_ij` value. `interact` logs in first, so
@@ -154,7 +173,7 @@ it needs the same credentials as `login`.
 - **`ERR_ADDRESS_IN_USE` / `WinError 10048`:** another program is holding Windows's
   outgoing ports. Check with `Get-NetTCPConnection -State Bound | Group-Object OwningProcess`;
   on ASUS laptops it is usually *LightingService* (Armoury Crate). Restart that service or the laptop.
-- **Start over:** stop the server, run `venv\Scripts\python src\reset_state.py`
+- **Start over:** stop the server, run `venv\Scripts\python src\core\reset_state.py`
   (`--keep-keys` keeps the server keypair), then start the server again.
 - **A login occasionally fails with a fuzzy extractor error:** the simulated face
   re-scan was too noisy (~0.7% of attempts), just like a real re-scan. Run it again.
@@ -233,6 +252,26 @@ reimplemented for the web. Devices report only what the server cannot see for
 itself (a login refused locally, and the authentication outcome with a
 *fingerprint* of `SK_ij`, never the key), so the console can show it.
 
+### Real faces from the webcam
+
+```bash
+venv\Scripts\python run_demo.py --fresh --bio camera
+```
+
+Each device page then shows a live camera preview with a box around your face.
+**Sign up** takes 5 photos; **Log in** takes 3. To show an impostor, have someone else sit
+in front of the camera and press Log in on your device: it is refused on the device.
+
+- The first camera run downloads two models (~37 MB, OpenCV model zoo) into `models/`, and
+  each device needs ~10 s to load them (the page says "Loading face models…").
+- Open the device pages as **http://127.0.0.1:<port>** on the laptop running them: browsers
+  only allow the camera on localhost (or https), so phones on the LAN cannot use it.
+- Two laptops: pass `--bio camera` on the **devices** laptop only.
+- Try your setup first: `venv\Scripts\python tools\face_check.py` enrols you, then shows
+  how many of the 63 bits change on each re-scan (the limit is 11).
+
+The command-line client can use the webcam too: add `--camera` to `register` and `login`.
+
 ### Checking the demo still works
 
 ```bash
@@ -253,7 +292,7 @@ Written down in [`pyproject.toml`](pyproject.toml) and checked by ruff:
 - **Deliberate exception**: protocol values keep the paper's notation (`HID_i`, `RID_i`, `D1`,
   `MS2`, `SK_Ui_SSj`, ...) so the code reads side by side with the paper
 - **Files**: LF line endings (`.gitattributes`), pinned dependency versions (`requirements.txt`)
-- **Shared data files** are read and written only through `src/storage.py`, under one lock
+- **Shared data files** are read and written only through `src/core/storage.py`, under one lock
 
 ```bash
 venv\Scripts\python -m ruff check .
@@ -333,6 +372,11 @@ Where the paper is ambiguous or where a literal reading is insecure, we chose as
 | Size of `sigma_i` in the memory model | not stated | 160 bits, as a string | Only this reading reproduces the paper's 1344-bit user total in Table IX; helper data is not a hash output |
 
 ## Known limitations
+
+- Real face mode has no liveness check: a good photo held up to the camera may pass.
+  Lighting, glasses and pose affect it; sign up and log in under similar conditions.
+- The face fuzzy extractor's key carries 16 bits of codeword randomness (BCH(63,16)); the
+  biometric is one factor alongside the password, as in the paper.
 
 - Public keys travel and are stored as PEM text (the ledger entry is 1680 bits instead of
   576 under the paper's model); compressed points would close the gap.

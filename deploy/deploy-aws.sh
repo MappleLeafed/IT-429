@@ -27,7 +27,7 @@ create () {  # name  port  json-env
     --execution-role-arn "$EXEC_ROLE" \
     --infrastructure-role-arn "$INFRA_ROLE" \
     --primary-container "{\"image\":\"${IMAGE}\",\"containerPort\":${port},\"environment\":${env}}" \
-    --cpu 1 --memory 2 \
+    --cpu 0.5 --memory 1 \
     --monitor-resources \
     --query 'service.serviceUrl' --output text
 }
@@ -44,7 +44,7 @@ for u in alice:5101 bob:5102; do
   create "metaverse-auth-${name}" "$port" \
     "[{\"name\":\"ROLE\",\"value\":\"device\"},{\"name\":\"PROFILE\",\"value\":\"${name}\"},\
 {\"name\":\"PORT\",\"value\":\"${port}\"},{\"name\":\"SERVER\",\"value\":\"${SERVER_URL}\"},\
-{\"name\":\"TRUST_PROXY_HOST\",\"value\":\"1\"}]"
+{\"name\":\"TRUST_PROXY_HOST\",\"value\":\"1\"},{\"name\":\"BIO_MODE\",\"value\":\"${BIO_MODE:-sim}\"}]"
 done
 
 cat <<NOTE
