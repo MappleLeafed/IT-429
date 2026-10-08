@@ -5,12 +5,21 @@ import pytest
 
 pytest.importorskip("galois")
 
-from crypto_utils import Gen_FACE, Rep_FACE, face_code_capacity, is_face_helper
+from config import FACE_BITS
+from crypto_utils import (
+    FACE_MAGIC,
+    FACE_SALT_LEN,
+    Gen_FACE,
+    Rep_FACE,
+    face_code_capacity,
+    is_face_helper,
+)
 
 
 def _flip(template, sigma, n):
     """Flips the sign of the first n enrolled dimensions (n bit errors)."""
-    positions = np.frombuffer(sigma[2 : 2 + 63], dtype=np.uint8)
+    start = len(FACE_MAGIC) + FACE_SALT_LEN
+    positions = np.frombuffer(sigma[start : start + FACE_BITS], dtype=np.uint8)
     probe = template.copy()
     probe[positions[:n]] *= -1
     return probe

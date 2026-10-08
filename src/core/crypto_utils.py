@@ -179,11 +179,26 @@ def Rep_BIO(bio_data_noisy, sigma_i):
 # Reed-Solomon (above) does not fit. Instead, a fuzzy commitment over bits:
 #   Gen: keep the FACE_BITS dimensions furthest from the population average
 #        (their positions are public helper data), turn each into one bit, and
-#        XOR the bits with a random BCH codeword c.  r_i = h(c).
+#        XOR the bits with a random BCH codeword c.  r_i = h(bits || salt).
 #   Rep: re-read those dimensions from a new capture, XOR with the sketch, and
-#        let the BCH decoder correct up to t flipped bits to get c back.
-# sigma_i = FACE_MAGIC || positions (FACE_BITS bytes) || sketch (packed bits)
-FACE_MAGIC = b"F1"
+#        let the BCH decoder correct up to t flipped bits to get c back; the
+#        enrolled bits then follow exactly as sketch XOR c.
+# sigma_i = FACE_MAGIC || salt (FACE_SALT_LEN bytes) || positions (FACE_BITS bytes)
+#           || sketch (packed bits)
+#
+# r_i is derived from the enrolled bits, not from the codeword. h(c) would cap the
+# key at the code dimension k -- BCH(63, 16) gives 2^16 possible keys whatever the
+# face contributes -- and the device's stored (HRID_i, HD1, UG_i) are only as hard
+# to guess off-line as r_i is: that is Theorem 1's 2^lb |D| term, measured in
+# bench/key_entropy.py. Rep recovers the enrolled bits exactly, so hashing those
+# instead bounds lb by the min-entropy of the biometric rather than by k, for the
+# same work and the same helper data.
+#
+# The salt is public and adds no secrecy; it restores the one property the codeword
+# derivation did give, that two enrolments of the same face at two servers yield
+# unrelated keys, so a server that learns r_i learns nothing about the other's.
+FACE_MAGIC = b"F2"
+FACE_SALT_LEN = 16
 _bch = None
 
 
@@ -220,8 +235,9 @@ def Gen_FACE(template):
     message = GF(np.frombuffer(os.urandom(code.k), dtype=np.uint8) & 1)
     codeword = code.encode(message)
     sketch = bits + codeword  # addition in GF(2) is XOR
-    r_i = hashlib.sha256(np.packbits(np.asarray(codeword)).tobytes()).digest()
-    sigma_i = FACE_MAGIC + positions.tobytes() + np.packbits(np.asarray(sketch)).tobytes()
+    salt = os.urandom(FACE_SALT_LEN)
+    r_i = hashlib.sha256(np.packbits(np.asarray(bits)).tobytes() + salt).digest()
+    sigma_i = FACE_MAGIC + salt + positions.tobytes() + np.packbits(np.asarray(sketch)).tobytes()
     return r_i, sigma_i
 
 
@@ -236,6 +252,7 @@ def Rep_FACE(template, sigma_i):
     if not sigma_i.startswith(FACE_MAGIC):
         raise ValueError("Helper data is not for the face fuzzy extractor")
     body = sigma_i[len(FACE_MAGIC) :]
+    salt, body = body[:FACE_SALT_LEN], body[FACE_SALT_LEN:]
     positions = np.frombuffer(body[: code.n], dtype=np.uint8)
     sketch_bits = np.unpackbits(np.frombuffer(body[code.n :], dtype=np.uint8))[: code.n]
     GF = code.field  # GF(2)
@@ -245,7 +262,8 @@ def Rep_FACE(template, sigma_i):
     if n_errors < 0:
         raise ValueError("Fuzzy Extractor Error: face does not match the enrolled face.")
     codeword = code.encode(message)
-    return hashlib.sha256(np.packbits(np.asarray(codeword)).tobytes()).digest()
+    bits_enrolled = GF(sketch_bits) + codeword  # sketch XOR c returns the enrolled bits
+    return hashlib.sha256(np.packbits(np.asarray(bits_enrolled)).tobytes() + salt).digest()
 
 
 def is_face_helper(sigma_i):

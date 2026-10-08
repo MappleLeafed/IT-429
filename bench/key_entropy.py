@@ -32,9 +32,12 @@ configuration in src/core/config.py is BCH(63, 16), which corrects t = 11 flippe
 and k is lb. The two cannot be chosen independently.
 
 It also measures the fix, which costs nothing: derive the key from the enrolled bits that
-Rep recovers exactly, r_i = h(sigma XOR c), rather than from the codeword. lb is then the
-min-entropy of the biometric bits, bounded by n = 63 rather than by k = 16, which is what
-a fuzzy extractor is supposed to deliver. One line, no extra message, no extra hash.
+Rep recovers exactly, r_i = h(bits || salt) with a public per-enrolment salt, rather than
+from the codeword. lb is then the min-entropy of the biometric bits, bounded by n = 63
+rather than by k = 16, which is what a fuzzy extractor is supposed to deliver, and the
+salt keeps the one property the codeword derivation did give -- two enrolments of the
+same face yield unrelated keys. No extra message, no extra round, one extra hash input.
+src/core/crypto_utils.py implements this form; the measurement below covers both.
 
 Usage: python bench/key_entropy.py [--trials 400] [--faces 2000]
 """
@@ -209,7 +212,7 @@ def main():
         f"{ver['trials']} enrolments, out of a space of 2^{FACE_BCH_K}"
     )
     print(
-        f"  r_i = h(sigma XOR c):   {ver['distinct_bit_keys']} distinct keys, out of a space of "
+        f"  r_i = h(bits || salt):  {ver['distinct_bit_keys']} distinct keys, out of a space of "
         f"2^{FACE_BITS}; enrolled bits reproduced exactly in "
         f"{ver['enrolled_bits_reproduced']}/{ver['trials']} cases at the full t-bit flip budget"
     )
