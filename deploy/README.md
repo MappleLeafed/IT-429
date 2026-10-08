@@ -127,8 +127,8 @@ The two IAM roles Express Mode needs, if your account does not have them yet:
 public-channel mailboxes in memory:
 
 ```python
-scene = {}       # avt -> avatar config currently rendered
-mailboxes = {}   # avt -> pending messages
+scene = {}  # avt -> avatar config currently rendered
+mailboxes = {}  # avt -> pending messages
 ```
 
 With two tasks behind the load balancer, Alice renders into one task's scene and

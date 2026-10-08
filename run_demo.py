@@ -126,7 +126,7 @@ def main():
                 os.remove(path)
     os.makedirs(args.data_dir, exist_ok=True)
     # data/ is git-ignored but tracked via .gitkeep; --fresh must not delete it.
-    open(os.path.join(args.data_dir, '.gitkeep'), 'a').close()
+    open(os.path.join(args.data_dir, ".gitkeep"), "a").close()
 
     ports = ([args.port] if run_server else []) + (
         [args.device_port + i for i in range(len(args.users))] if run_devices else []
