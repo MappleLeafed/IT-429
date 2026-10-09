@@ -36,7 +36,18 @@ Usage: python bench/repaired.py [--label laptop]
 """
 
 import argparse
+import json
+import os
+import secrets
+import sys
+import tempfile
+import time
 
+os.environ.setdefault("METAVERSE_AUTH_DATA_DIR", tempfile.mkdtemp(prefix="mvauth_repaired_"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "core"))
+
+import server as server_mod  # noqa: E402  (needs DATA_DIR set above)
+from avatar_sim import AvatarConfig  # noqa: E402
 from common import (
     PAPER_COMMUNICATION_SPLIT,
     PAPER_COMPUTATION,
@@ -45,7 +56,10 @@ from common import (
     load_json,
     machine_info,
     save_json,
+    time_ms,
 )
+from config import NONCE_LEN, SID_J  # noqa: E402
+from crypto_utils import ECCurveSim, asym_DEC, h, mask  # noqa: E402
 
 # Operation and bit deltas per repair: (user ops, server ops, user bits, server bits).
 # Ops are counts of the paper's Table IV primitives.
@@ -103,9 +117,97 @@ def build(primitives, label):
     return {"label": label, "rows": rows}
 
 
+# ---------------------------------------------------------
+# Measured, rather than derived from the operation counts
+# ---------------------------------------------------------
+def _enrol(app_client, avt_i, seed):
+    sk = ECCurveSim.generate_private_key()
+    pk = ECCurveSim.serialize_public_key(ECCurveSim.derive_public_key(sk))
+    resp = app_client.post(
+        "/api/register",
+        json={
+            "HID_i": h(avt_i, secrets.token_bytes(8)).hex(),
+            "PK_i": pk,
+            "avt_i": avt_i,
+            "avatar": AvatarConfig.from_seed(seed).to_dict(),
+        },
+    )
+    assert resp.status_code == 200, resp.get_json()
+    issued = json.loads(asym_DEC(sk, bytes.fromhex(resp.get_json()["K"])))
+    RID_i, D1 = bytes.fromhex(issued["RID_i"]), bytes.fromhex(issued["D1"])
+    return {"avt_i": avt_i, "RID_i": RID_i, "D1": D1, "P": server_mod.initial_pseudonym(RID_i, D1).hex()}
+
+
+def measure(iterations):
+    """
+    Times both login paths on this machine, in the same process and against the same
+    server, so the difference between the columns is the repair and nothing else.
+
+    The user side is MSG1 construction plus the work MSG2 needs; the server side is the
+    handler. The scan the published server performs is excluded -- it depends on the size
+    of the user base and is measured on its own in bench/scalability.py -- so this
+    compares the per-record cost the paper's Table V accounts for.
+    """
+    import io as _io
+    from contextlib import redirect_stdout
+
+    client = server_mod.app.test_client()
+    with redirect_stdout(_io.StringIO()):
+        user = _enrol(client, f"Bench_{secrets.token_hex(4)}", 7)
+    avt = user["avt_i"].encode("utf-8")
+    prefix = len(avt).to_bytes(2, "big") + avt
+    out = {}
+
+    def published_user():
+        x4 = secrets.token_bytes(NONCE_LEN)
+        T1 = str(time.time())
+        mask(prefix + x4, user["RID_i"], user["D1"], T1)
+        h(user["RID_i"], user["D1"], user["avt_i"], x4, T1)
+
+    def repaired_user():
+        r_u = ECCurveSim.generate_private_key()
+        R_u = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(r_u))
+        T1 = str(time.time())
+        mask(prefix + R_u, user["RID_i"], user["D1"], T1)
+        h(user["RID_i"], user["D1"], user["avt_i"], R_u, T1)
+        # the client's half of the key agreement, as it would run on MSG2
+        ECCurveSim.derive_shared_secret(r_u, ECCurveSim.point_from_bytes(R_u))
+
+    def published_server():
+        x5 = secrets.token_bytes(NONCE_LEN)
+        T2 = str(time.time())
+        D2 = h(user["avt_i"], SID_J, x5)
+        mask(D2 + x5, user["avt_i"], user["D1"], T2)
+        SK = h(user["avt_i"], b"x4", D2, x5, SID_J, user["D1"])
+        h(D2, x5, user["D1"], SK, T2)
+
+    def repaired_server():
+        r_s = ECCurveSim.generate_private_key()
+        R_s = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(r_s))
+        Z = ECCurveSim.derive_shared_secret(r_s, ECCurveSim.point_from_bytes(R_s))
+        T2 = str(time.time())
+        D2 = h(user["avt_i"], SID_J, R_s)
+        mask(D2 + R_s, user["avt_i"], user["D1"], T2)
+        SK = h(user["avt_i"], R_s, D2, R_s, SID_J, user["D1"], Z)
+        h(D2, R_s, user["D1"], SK, T2)
+
+    for name, (u, srv) in {
+        "published": (published_user, published_server),
+        "repaired": (repaired_user, repaired_server),
+    }.items():
+        out[name] = {
+            "user_ms": time_ms(u, iterations),
+            "server_ms": time_ms(srv, iterations),
+        }
+        out[name]["total_ms"] = out[name]["user_ms"] + out[name]["server_ms"]
+    out["iterations"] = iterations
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", default="laptop")
+    ap.add_argument("--iterations", type=int, default=300)
     args = ap.parse_args()
 
     paper = {k: v["user"] for k, v in PAPER_PRIMITIVES.items()}
@@ -177,6 +279,29 @@ def main():
         f"communication, where as published it was 1st."
     )
 
+    meas = measure(args.iterations)
+    print(f"\nMeasured on this machine, both paths in one process ({args.iterations} iterations)")
+    print(f"  {'path':<12} {'user':>9} {'server':>9} {'total':>9}")
+    for name in ("published", "repaired"):
+        m = meas[name]
+        print(f"  {name:<12} {m['user_ms']:>8.4f}  {m['server_ms']:>8.4f}  {m['total_ms']:>8.4f}")
+    delta = meas["repaired"]["total_ms"] - meas["published"]["total_ms"]
+    projected = in_paper["rows"][-1]["total_ms"] - in_paper["rows"][0]["total_ms"]
+    print(
+        f"  the repair costs {delta:.4f} ms per login here, against {projected:.2f} ms "
+        f"projected\n  from the paper's Table IV -- a factor of {projected / delta:.0f}."
+    )
+    print(
+        f"\n  The whole gap is one primitive. Table IV puts a point multiplication at "
+        f"{paper['Tm']} ms on the user\n  device and {paper_server['Tm']} ms on the server; "
+        f"measured here with a standard library it is "
+        f"{measured['Tm']:.4f} ms,\n  and even a textbook double-and-add in Python manages "
+        f"{measured.get('Tm_textbook', float('nan')):.2f} ms. The efficiency argument for\n"
+        f"  leaving public-key operations out of the session rests on that figure, and with "
+        f"a current\n  library the property can be restored for "
+        f"{delta * 1000:.0f} microseconds a login."
+    )
+
     out = save_json(
         "repaired.json",
         {
@@ -187,11 +312,17 @@ def main():
             },
             "in_paper_units": in_paper,
             "on_this_machine": on_machine,
+            "measured": meas,
             "comparison": [
                 {"scheme": n, "user_ms": u, "server_ms": s, "total_ms": u + s, "bits": b}
                 for n, u, s, b in table
             ],
             "margin_percent_vs_next_cheapest": margin,
+            "measured_repair_cost_ms": delta,
+            "projected_repair_cost_ms": projected,
+            "Tm_paper_user": paper["Tm"],
+            "Tm_paper_server": paper_server["Tm"],
+            "Tm_measured": measured["Tm"],
             "communication_rank": comm_rank,
         },
     )

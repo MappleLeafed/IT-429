@@ -33,6 +33,13 @@ FIGURES = [
 ]
 
 
+def esc(text):
+    """LaTeX-escape a plain string. A bare % would comment out the rest of the row."""
+    for ch, rep in (("\\", "\\textbackslash{}"), ("&", "\\&"), ("%", "\\%"), ("#", "\\#"), ("_", "\\_")):
+        text = text.replace(ch, rep)
+    return text
+
+
 def write(name, body):
     os.makedirs(TABLE_DIR, exist_ok=True)
     path = os.path.join(TABLE_DIR, name)
@@ -102,28 +109,44 @@ def tbl_scalability(label):
 
 
 def tbl_attacks():
+    """Attacks pivoted so the two versions sit side by side; the point is the row that differs."""
     d = load_json("attacks.json")
+    order, cells = [], {}
+    for t in d["tests"]:
+        key = (t["claim"], t["attack"])
+        if key not in cells:
+            order.append(key)
+            cells[key] = {}
+        verdict = t["server_said"] if t["outcome"] == "rejected" else t["server_said"]
+        if t["version"] == "both":
+            cells[key]["published"] = cells[key]["repaired"] = verdict
+        else:
+            cells[key][t["version"]] = verdict
     rows = [
         [
-            t["claim"].replace("_", "\\_"),
-            t["attack"],
-            str(t["http_status"]),
-            t["server_said"].replace("_", "\\_"),
+            esc(claim),
+            esc(attack),
+            esc(cells[(claim, attack)].get("published", "--")),
+            esc(cells[(claim, attack)].get("repaired", "--")),
         ]
-        for t in d["tests"]
+        for claim, attack in order
     ]
+    fs = {t["version"]: t for t in d["tests"] if "forward security" in t["claim"]}
     return write(
         "tbl_attacks.tex",
         table(
-            "Security claims run as executed attacks against the implementation.",
+            "Section~V's claims run as executed attacks, against the published MSG1 and "
+            "against the repaired one, on the same server.",
             "tab:attacks",
-            "p{3.1cm}p{3.5cm}rp{3.2cm}",
-            ["Claim", "Attack", "HTTP", "Server response"],
+            "p{2.6cm}p{3.2cm}p{2.7cm}p{2.7cm}",
+            ["Claim", "Attack", "Published", "Repaired"],
             rows,
             note=(
-                f"{sum(1 for t in d['tests'] if t['outcome'] == 'rejected')} of {len(d['tests'])} "
-                "were rejected; the remainder are properties, one of which the construction "
-                "does not provide."
+                f"{len(d['tests'])} tests in all. Every row behaves identically under both "
+                f"versions but one: with the record SS$_j$ stores and a recorded transcript, "
+                f"the published path yields the past session key and the repaired path does "
+                f"not (`{fs['published']['server_said']}' against "
+                f"`{fs['repaired']['server_said']}')."
             ),
         ),
     )

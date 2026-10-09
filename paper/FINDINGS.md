@@ -10,7 +10,7 @@ python bench/scalability.py --label laptop     # Finding 2
 python bench/key_entropy.py                    # Finding 3
 python bench/masking.py                        # Finding 4
 python bench/avatar_commitment.py              # Finding 5
-python bench/attacks.py                        # the battery, incl. Finding 1
+python bench/attacks.py                        # the battery, both versions
 python bench/repaired.py --label laptop        # what the repairs cost
 python bench/plots_findings.py --label laptop
 python bench/tables.py --label laptop
@@ -64,10 +64,20 @@ The structural form is stronger than the demonstration and needs no experiment: 
 key agreed with no public-key operation cannot survive compromise of the long-term values
 it is derived from. Table V proves the absence of that operation.
 
-**Repair R1.** An ephemeral Diffie–Hellman value *replaces* the per-session nonce rather
-than being added to it: `x4` becomes the user's ephemeral point and `x5` the server's, and
-the shared secret enters SK. +2Tm per side; +160 bits on each of MS1 and MS3, a point
-being 320 bits in the paper's size model where a nonce is 160.
+**Repair R1 — implemented in `src/core/server.py`.** An ephemeral Diffie–Hellman value
+*replaces* the per-session nonce rather than being added to it: `x4` becomes the user's
+ephemeral point `R_u` and `x5` the server's `R_s`, and the shared secret `Z` enters SK.
+The server discards its ephemeral scalar before replying. +2Tm per side; +160 bits on each
+of MS1 and MS3, a point being 320 bits in the paper's size model where a nonce is 160.
+
+A request carrying a `P` field takes the repaired path and one without it takes the
+published path, so both run on one server and `bench/attacks.py` reports them side by
+side. `tests/test_repaired.py` pins the property: the stored record plus the full
+transcript no longer yield SK, and the published path next to it still does.
+
+The repair also introduces an obligation the original does not have — the peer point must
+be validated before use, or the repair is itself an invalid-curve attack. The server does,
+and the battery tests it with an off-curve `R_u`.
 
 ## Finding 2 — login cost is linear in the number of registered users
 
@@ -92,7 +102,7 @@ hashing — on their numbers, not ours. A forged MS2 never matches, so it always
 full scan, with no credential of any kind: an unauthenticated amplifier that grows with
 the user base.
 
-**Repair R2.** MSG1 carries a one-time pseudonym the server resolves in a single lookup,
+**Repair R2 — implemented.** MSG1 carries a one-time pseudonym the server resolves in a single lookup,
 ratcheted `P^(k+1) = h(P^(k) ‖ SK)`, with the current and next pseudonym retained so a lost
 MSG2 does not desynchronise them. +1Th per side, +160 bits user to server. Measured flat
 in N; a forged login becomes one failed lookup.
@@ -194,14 +204,40 @@ In the paper's own Table IV/VI units:
 set**, and moves from first to fourth of six in communication. That is the result to lead
 with: the design survives the repairs.
 
+And measured rather than projected, it is better than that. Both paths timed in one
+process on this machine:
+
+| | user | server | total |
+|---|---|---|---|
+| published | 0.0153 ms | 0.0153 ms | 0.0306 ms |
+| repaired | 0.1401 ms | 0.1504 ms | 0.2905 ms |
+
+**The repair costs 260 microseconds a login here, against
+55 ms projected from the paper's Table IV — a factor of
+213.** The whole gap is one primitive: Table IV puts a point
+multiplication at 15.6 ms on the user device and 12.1 ms on the server, where a
+standard library does it in 0.0586 ms — even a textbook double-and-add in Python
+manages 6.05 ms. The case for leaving public-key operations out of the session rests on
+that figure. State this carefully: not that the published measurements are wrong, but that
+the trade-off they imply is sensitive to the EC implementation, and with a current library
+forward secrecy is close to free.
+
 ## Security battery
 
-18 tests against the unmodified application. 15 rejected: replay, expired and future
-timestamps, fabricated MSG1, MSG1 built from a known `avt_i`, single-bit tampering of MS1
-and MS2, mismatched MS1/MS2, altered T1, duplicate avatar registration, re-registered HID,
-untagged and wrongly tagged interaction notifications, a deepfake against `FI_i`. Three
-are properties: session keys differ across logins, MSG1 repeats no field across sessions,
-and Finding 1.
+30 tests against the unmodified application: every login attack run twice, once against
+the published MSG1 and once against the repaired one, on the same server, plus six that
+do not depend on the login shape.
+
+Rejected under both: replay, expired and future timestamps, fabricated MSG1, MSG1 built
+from a known `avt_i`, single-bit tampering of MS1 and of MS2, altered T1, duplicate avatar
+registration, re-registered HID, untagged and wrongly tagged interaction notifications, a
+deepfake against `FI_i`. Two more hold only on the repaired path, because only it has
+them to hold: an off-curve `R_u` is rejected, and an unknown pseudonym fails in one
+lookup.
+
+**One row differs, and it is the whole point:** with the record SS_j stores and a recorded
+transcript, the published path yields the past session key and the repaired path does not.
+`tbl_attacks` puts the two columns side by side.
 
 ---
 
