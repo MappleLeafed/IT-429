@@ -106,88 +106,82 @@ def fig_scalability(label):
 
 
 # ---------------------------------------------------------
-# Fig. 8: error tolerance against key entropy over the BCH(63, k) family
+# Fig. 8: what the biometric bit budget buys, and what lb costs the adversary
 # ---------------------------------------------------------
 def fig_key_entropy():
     data = load_json("key_entropy.json")
-    table = data["code_table"]
-    k = [r["k"] for r in table]
-    configured = data["configured_k"]
+    grid = data["grid"]
+    hbit = data["per_bit_min_entropy"]
+    conf = data["configured"]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 4.2), facecolor=SURFACE)
 
-    for p, colour, marker in ((0.05, SERIES_1, "o"), (0.10, SERIES_2, "s"), (0.15, SERIES_4, "^")):
+    for p, colour, marker in zip(data["flip_rates"], (SERIES_1, SERIES_2, SERIES_4), "os^", strict=True):
+        rows = sorted((r for r in grid if r["p"] == p), key=lambda r: r["n"])
+        ns = [r["n"] for r in rows]
         ax1.plot(
-            k,
-            [r[f"frr_p{p}"] for r in table],
+            ns,
+            [r["lb"] for r in rows],
             color=colour,
             marker=marker,
-            markersize=4,
+            markersize=5,
             linewidth=1.8,
             label=f"bit error rate {p:.2f}",
         )
-    ax1.axvline(configured, color=TEXT_2, linewidth=1, linestyle=":")
-    ax1.set_yscale("log")
-    ax1.set_ylim(1e-10, 2)
-    style(
-        ax1,
-        "False rejection against key entropy",
-        "lb = code dimension k (bits)",
-        "false rejection rate (log scale)",
-    )
+        ax1.plot(ns, [r["asymptotic"] for r in rows], color=colour, linewidth=1.0, linestyle=":", alpha=0.8)
+    ax1.scatter([conf["n"]], [conf["lb"]], s=90, facecolors="none", edgecolors=TEXT, linewidths=1.6, zorder=5)
     ax1.annotate(
-        f"BCH(63, {configured})\nas configured",
-        (configured, 2e-9),
-        xytext=(configured + 6, 3e-7),
+        f"as configured\nBCH(63, {conf['k']}), lb = {conf['lb']:.0f}",
+        (conf["n"], conf["lb"]),
+        xytext=(150, 120),
         fontsize=8,
         color=TEXT_2,
         arrowprops=dict(arrowstyle="->", color=TEXT_2, linewidth=0.8),
     )
-    ax1.legend(loc="lower right", frameon=False, labelcolor=TEXT_2, fontsize=9)
+    style(
+        ax1,
+        "Key entropy against the bit budget",
+        "code length n = number of biometric bits",
+        "lb (bits)",
+    )
+    ax1.legend(loc="upper left", frameon=False, labelcolor=TEXT_2, fontsize=9)
 
-    guesses = [g for g in data["offline_guessing"] if g["dict"] == "10^6"]
+    guesses = [g for g in data["offline_guessing"] if g["dict_name"] == "10^6"]
+    guesses.sort(key=lambda g: g["lb"])
     lbs = [g["lb"] for g in guesses]
     years = [g["seconds"] / 31557600 for g in guesses]
-    bars = ax2.bar(
-        [str(v) for v in lbs],
-        years,
-        color=[SERIES_2 if v == configured else SERIES_1 for v in lbs],
-        edgecolor=SURFACE,
-        linewidth=2,
-    )
+    colours = [SERIES_2 if v == round(conf["lb"]) else SERIES_1 for v in lbs]
+    bars = ax2.bar([str(v) for v in lbs], years, color=colours, edgecolor=SURFACE, linewidth=2)
     ax2.set_yscale("log")
-    ax2.set_ylim(top=10 ** (math.log10(max(years)) + 2.5))
+    ax2.set_ylim(top=10 ** (math.log10(max(years)) + 3.5))
     for bar, g in zip(bars, guesses, strict=True):
-        label = f"2^{g['log2_space']:.0f}\n{human_time(g['seconds'])}"
         ax2.text(
             bar.get_x() + bar.get_width() / 2,
             bar.get_height() * 2.2,
-            label,
+            f"2^{g['log2_space']:.0f}\n{human_time(g['seconds'])}",
             ha="center",
             va="bottom",
             fontsize=8,
             color=TEXT,
         )
-    ax2.axhline(1 / 31557600 * 3600, color=TEXT_2, linewidth=1, linestyle=":")
+    ax2.axhline(3600 / 31557600, color=TEXT_2, linewidth=1, linestyle=":")
     ax2.text(
-        0.62,
-        1 / 31557600 * 3600 * 1.6,
-        "one hour",
-        fontsize=8,
-        color=TEXT_2,
-        transform=ax2.get_yaxis_transform(),
+        0.80, 3600 / 31557600 * 1.8, "one hour", fontsize=8, color=TEXT_2, transform=ax2.get_yaxis_transform()
     )
     style(
         ax2,
-        "Off-line guessing of the device's stored values",
+        "Cost of guessing the stored values",
         "lb (bits)",
         "time at 10^9 hashes/s, years (log scale)",
     )
     fig.text(
         0.0,
         -0.03,
-        "Left: the BCH(63, k) family; raising error tolerance lowers k, and k is lb. "
-        "Right: Theorem 1's 2^lb |D| search with |D| = 10^6, two hashes per candidate.",
+        f"Left: the best BCH code at each length for a false reject rate under "
+        f"{data['target_frr']:g}; solid is achieved, dotted the asymptotic ceiling "
+        f"n(h - H2(p)).\nh = {hbit:.2f} is measured on the face pipeline and is the most "
+        f"favourable value available. Right: Theorem 1's 2^lb |D| search, |D| = 10^6, "
+        f"two hashes per candidate.",
         fontsize=7.5,
         color=TEXT_2,
     )

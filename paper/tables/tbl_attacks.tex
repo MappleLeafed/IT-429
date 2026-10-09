@@ -23,7 +23,7 @@ commitments are session-bound & notification from an unknown avatar & 401 & Init
 resists avatar forgery & deepfake at 1% relative error & 401 & FI\_i mismatch \\
 session keys are independent & two logins by one user & 200 & distinct session keys \\
 login is unlinkable & two MSG1 from one user & 200 & no field repeats \\
-session key secrecy after device compromise & replay the transcript holding D1 & 200 & past session key recovered \\
+perfect forward security (Section V-6) & server record + recorded transcript & 200 & past session key recovered \\
 \bottomrule
 \end{tabular}
 \\[2pt]\footnotesize 15 of 18 were rejected; the remainder are properties, one of which the construction does not provide.

@@ -17,7 +17,6 @@ Usage: python bench/tables.py [--label laptop]
 """
 
 import argparse
-import math
 import os
 import shutil
 
@@ -132,37 +131,85 @@ def tbl_attacks():
 
 def tbl_key_entropy():
     d = load_json("key_entropy.json")
-    configured_seconds = next(
-        g["seconds"] for g in d["offline_guessing"] if g["lb"] == d["configured_k"] and g["dict"] == "10^6"
-    )
+    conf = d["configured"]
     rows = []
-    for r in d["code_table"]:
-        if r["k"] not in (1, 57):
-            cells = [
-                str(r["k"]),
+    for r in sorted(d["grid"], key=lambda r: (r["p"], r["n"], -r["k"])):
+        mark = "$^{*}$" if r.get("configured") else ""
+        rows.append(
+            [
+                f"{r['p']:.2f}",
+                f"{r['n']}",
                 str(r["t"]),
-                str(r["lb_codeword"]),
-                f"{r['frr_p0.05']:.1e}",
-                f"{r['frr_p0.1']:.1e}",
-                f"{r['frr_p0.15']:.1e}",
+                f"{r['k']}{mark}",
+                f"{r['frr']:.1e}",
+                f"{r['lb_sketch']:.0f}",
+                f"{r['lb']:.0f}",
+                f"{r['asymptotic']:.0f}",
             ]
-            cells.append(f"$2^{{{math.log2(2 ** r['k'] * 10**6):.0f}}}$")
-            rows.append(cells)
+        )
+    sens = d["sensitivity"]
     return write(
         "tbl_key_entropy.tex",
         table(
-            "Error tolerance against key entropy over the BCH(63,$k$) family. "
-            "In a fuzzy commitment the extracted key takes at most $2^k$ values, "
-            "so $k$ is Theorem~1's $lb$.",
+            "Extractable key entropy $lb$ against the biometric bit budget. For each bit "
+            "error rate $p$ and code length $n$, the highest-rate primitive BCH code whose "
+            "false rejection rate stays under "
+            f"{d['target_frr']:g}.",
             "tab:key-entropy",
-            "rrrrrrr",
-            ["$k$", "$t$", "$lb$", "FRR $p{=}.05$", "$p{=}.10$", "$p{=}.15$", "$2^{lb}|D|$"],
+            "rrrrrrrr",
+            [
+                "$p$",
+                "$n$",
+                "$t$",
+                "$k$",
+                "FRR",
+                "$H_\\infty{-}(n{-}k)$",
+                "$lb$",
+                "$n(h{-}H_2(p))$",
+            ],
             rows,
             note=(
-                f"The implementation is configured at BCH(63,\\,{d['configured_k']}). "
-                "Off-line search space with $|D| = 10^6$; at $10^9$ hashes per second and "
-                f"two hashes per candidate, $lb = {d['configured_k']}$ is exhausted in "
-                f"{configured_seconds / 60:.1f} minutes."
+                f"$^{{*}}$ the configured code. A code-offset sketch discloses $n-k$ of the "
+                f"$n$ bits, so the configured BCH({conf['n']},\\,{conf['k']}) extracts nothing "
+                f"once the biometric bits carry under $h = {sens['h_zero']:.3f}$ bits each; "
+                f"$h = {d['per_bit_min_entropy']:.2f}$ here, measured on the face pipeline and "
+                f"the most favourable value available."
+            ),
+        ),
+    )
+
+
+def tbl_repaired():
+    d = load_json("repaired.json")
+    rows = []
+    for r in d["in_paper_units"]["rows"]:
+        rows.append(
+            [
+                r["stage"],
+                f"${r['user_ops'].replace('Th', 'T_h').replace('Tm', 'T_m').replace('Tf', 'T_f')}$",
+                f"{r['user_ms']:.3f}",
+                f"{r['server_ms']:.3f}",
+                f"{r['total_ms']:.3f}",
+                str(r["total_bits"]),
+            ]
+        )
+    rows.append(
+        ["\\midrule " + "the next cheapest compared scheme", "", "67.833", "34.415", "102.248", "1504"]
+    )
+    return write(
+        "tbl_repaired.tex",
+        table(
+            "What the three repairs cost, as deltas on Tables~V and~VI and in the published "
+            "primitive timings.",
+            "tab:repaired",
+            "lp{3.0cm}rrrr",
+            ["", "user operations", "user", "server", "total", "bits"],
+            rows,
+            note=(
+                f"Milliseconds and bits. Repaired, the scheme remains "
+                f"{d['margin_percent_vs_next_cheapest']:.0f}\\% cheaper in computation than the "
+                f"next cheapest of the compared set, and moves from first to "
+                f"{d['communication_rank']}th of six in communication."
             ),
         ),
     )
@@ -263,6 +310,7 @@ def main():
     args = ap.parse_args()
     for path in (
         tbl_scalability(args.label),
+        tbl_repaired(),
         tbl_key_entropy(),
         tbl_commitment(),
         tbl_masking(),

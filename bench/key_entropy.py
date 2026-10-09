@@ -1,45 +1,46 @@
 """
-What lb actually is: the entropy of the biometric key r_i, and what it does to Theorem 1.
+What lb is, and why the biometric bit budget decides it.
 
-Theorem 1 bounds the adversary's advantage with a term q_s / (2^(lb-1) |D|), where lb is
-the bit length of the biometric key r_i and |D| is the password dictionary. The paper
-leaves lb abstract. It is load-bearing: the device stores
+Theorem 1 bounds the adversary's advantage with a term q_s / (2^(lb-1) |D|), and defines
+lb as "the bit length of the biometric key r_i". Length is not entropy, and the gap
+between the two is the whole of this finding.
 
-    HRID_i = RID_i XOR h(ID_i || PW_i || r_i)
-    HD1    = D1    XOR h(ID_i || PW_i || r_i)
+lb is load-bearing. The device stores
+
+    HRID_i = RID_i xor h(ID_i || PW_i || r_i)
+    HD1    = D1    xor h(ID_i || PW_i || r_i)
     UG_i   = h(RID_i || D1 || PW_i || r_i || avt_i)
 
-so an adversary who reads the device off-line guesses (PW_i, r_i), derives RID_i and D1
-from the first two values and checks the guess against UG_i. 2^lb |D| is the whole of the
-work. lb is not the length of the digest r_i is carried in -- it is the entropy of what
-goes into it.
+so an adversary reading the device off-line guesses (PW_i, r_i), derives RID_i and D1 from
+the first two and checks the guess against the third, at two hashes a candidate. The work
+is 2^lb |D| and nothing else.
 
-In a fuzzy commitment, which is how a face modality has to be handled (two captures of
-one face differ in every dimension, so byte-level Reed-Solomon does not apply), the
-enrolment is
+A face modality has to be handled by a fuzzy commitment over bits -- two captures of one
+face differ in every dimension, so a byte-level code does not apply. Writing w for the n
+quantised bits, c = Enc(m) for a codeword of a random k-bit message and s = w xor c for
+the public helper data, the standard entropy-loss bound for a code-offset sketch
+(Dodis et al.) gives
 
-    bits   = sign of the FACE_BITS most reliable embedding dimensions
-    c      = ENC(m), m uniform over 2^k           (k = code dimension)
-    sigma  = bits XOR c                           (public helper data)
-    r_i    = h(c)
+    lb  <=  H_inf(w) - (n - k)
 
-and r_i therefore takes at most 2^k values whatever the biometric contributes: lb = k,
-exactly. An adversary holding sigma_i does not even guess r_i, it enumerates m.
+because the sketch discloses the n - k syndrome bits of w. Write h = H_inf(w)/n for the
+per-bit min-entropy of the biometric bits and p for the probability that a bit flips
+between enrolment and a later capture. The sketch bound needs a code rate R = k/n above
+1 - h, while correcting errors at rate p needs R below 1 - H2(p). So
 
-That is the finding this script quantifies. A face needs a lot of error tolerance -- the
-configuration in src/core/config.py is BCH(63, 16), which corrects t = 11 flipped bits of
-63 -- and over BCH(63, k) tolerance buys itself with code dimension. Raising t lowers k,
-and k is lb. The two cannot be chosen independently.
+    a code-offset fuzzy extractor yields a positive-entropy key only if H2(p) < h,
 
-It also measures the fix, which costs nothing: derive the key from the enrolled bits that
-Rep recovers exactly, r_i = h(bits || salt) with a public per-enrolment salt, rather than
-from the codeword. lb is then the min-entropy of the biometric bits, bounded by n = 63
-rather than by k = 16, which is what a fuzzy extractor is supposed to deliver, and the
-salt keeps the one property the codeword derivation did give -- two enrolments of the
-same face yield unrelated keys. No extra message, no extra round, one extra hash input.
-src/core/crypto_utils.py implements this form; the measurement below covers both.
+and when it does, the best it can yield is about n(h - H2(p)) bits. lb is therefore set by
+the modality's bit budget n, not by any choice inside the protocol -- and n = 63, the
+length this implementation inherited from its BCH code, is far too short.
 
-Usage: python bench/key_entropy.py [--trials 400] [--faces 2000]
+This script enumerates the primitive binary BCH codes at each length from their cyclotomic
+cosets (checked against the galois decoder at n = 63), picks the best code for a target
+false-reject rate, and reports the resulting lb. It also measures h on the face pipeline,
+verifies on the real decoder that Rep returns the enrolled bits exactly, and converts lb
+into off-line guessing time.
+
+Usage: python bench/key_entropy.py [--trials 400] [--faces 3000]
 """
 
 import argparse
@@ -58,14 +59,9 @@ from common import machine_info, save_json
 from config import FACE_BCH_K, FACE_BITS
 from crypto_utils import FE_K, h
 
-# The BCH codes of length 63 that exist, in order of error tolerance.
-BCH_63 = [1, 7, 10, 16, 18, 24, 30, 36, 39, 45, 51, 57]
-
-# Per-bit flip probability between enrolment and a later capture. A real figure for this
-# has to be measured on a face corpus; the sweep brackets the plausible range and the
-# simulated population below supplies one point inside it.
-FLIP_RATES = [0.02, 0.05, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25]
-
+CODE_LENGTHS = [63, 127, 255, 511]
+FLIP_RATES = [0.05, 0.10, 0.15]
+TARGET_FRR = 1e-3
 PASSWORD_DICTS = {"10^6": 10**6, "10^8": 10**8}
 
 # A candidate (PW_i, r_i) is checked with two hashes; 10^9 SHA-256/s is one commodity GPU.
@@ -80,76 +76,82 @@ def human_time(seconds):
     return f"{seconds:.3g} s"
 
 
-def frr_exact(n, t, p):
-    """P(more than t of n bits flip) for independent flips: the false reject rate."""
-    tail = 0.0
-    for e in range(t + 1, n + 1):
-        tail += math.comb(n, e) * p**e * (1 - p) ** (n - e)
-    return tail
+def h2(p):
+    """Binary entropy, in bits."""
+    if p <= 0 or p >= 1:
+        return 0.0
+    return -p * math.log2(p) - (1 - p) * math.log2(1 - p)
 
 
-def code_table():
-    """For every BCH(63, k): tolerance t, lb under the published derivation, and FRR."""
-    rows = []
-    for k in BCH_63:
-        code = galois.BCH(FACE_BITS, k)
-        row = {"k": k, "t": int(code.t), "rate": k / FACE_BITS, "lb_codeword": k}
-        for p in FLIP_RATES:
-            row[f"frr_p{p}"] = frr_exact(FACE_BITS, int(code.t), p)
-        rows.append(row)
-    return rows
-
-
-def verify_lb_empirically(k, trials):
+def bch_family(n):
     """
-    Confirms the two derivations on the real code: h(codeword) takes at most 2^k values,
-    h(recovered bits) reproduces the enrolled bits exactly.
+    (t, k) for every primitive binary BCH code of length n = 2^m - 1.
+
+    The defining set for designed distance 2t+1 is the union of the cyclotomic cosets of
+    1..2t modulo n over GF(2), and k = n - |defining set|. Several designed distances can
+    give the same dimension; the largest t is kept for each k. Agrees exactly with the
+    galois package at n = 63 (asserted in main).
     """
-    code = galois.BCH(FACE_BITS, k)
-    GF = code.field
-    rng = np.random.default_rng(20261008)
-    codeword_keys, bit_keys, reproduced = set(), set(), 0
-
-    for _ in range(trials):
-        bits = GF(rng.integers(0, 2, FACE_BITS, dtype=np.uint8))
-        m = GF(rng.integers(0, 2, k, dtype=np.uint8))
-        c = code.encode(m)
-        sketch = bits + c
-
-        # a later capture: flip t bits, the most the code tolerates
-        noisy = np.array(bits).copy()
-        flip = rng.choice(FACE_BITS, int(code.t), replace=False)
-        noisy[flip] ^= 1
-        noisy_cw = GF(noisy) + sketch
-        m_rec, n_err = code.decode(noisy_cw, errors=True)
-        if n_err < 0:
+    coset = {}
+    for s in range(1, n):
+        if s in coset:
             continue
-        c_rec = code.encode(m_rec)
+        c, x = set(), s
+        while x not in c:
+            c.add(x)
+            x = (x * 2) % n
+        for v in c:
+            coset[v] = c
+    best, defining, t = {}, set(), 1
+    while 2 * t < n:
+        defining |= coset[2 * t - 1] | coset[2 * t]
+        k = n - len(defining)
+        if k <= 0:
+            break
+        best[k] = t
+        t += 1
+    return sorted(((t, k) for k, t in best.items()), reverse=True)
 
-        codeword_keys.add(h(np.packbits(np.asarray(c_rec)).tobytes()))
-        bits_rec = sketch + c_rec  # the enrolled bits, exactly
-        bit_keys.add(h(np.packbits(np.asarray(bits_rec)).tobytes()))
-        if np.array_equal(np.asarray(bits_rec), np.asarray(bits)):
-            reproduced += 1
 
+def frr_exact(n, t, p):
+    """P(more than t of n bits flip), for independent flips: the false reject rate."""
+    return sum(math.comb(n, e) * p**e * (1 - p) ** (n - e) for e in range(t + 1, n + 1))
+
+
+def best_code(n, p, target_frr):
+    """The highest-rate BCH code of length n that keeps the false reject rate under target."""
+    usable = [(t, k) for t, k in bch_family(n) if frr_exact(n, t, p) <= target_frr]
+    if not usable:
+        return None
+    t, k = max(usable, key=lambda tk: tk[1])
+    return {"n": n, "t": t, "k": k, "rate": k / n, "frr": frr_exact(n, t, p)}
+
+
+def lb_of(code, per_bit_entropy):
+    """
+    The two ceilings on the extracted key, in bits.
+
+      sketch  H_inf(w) - (n - k), the entropy the public helper data leaves
+      code    k, which caps any key derived from the codeword rather than from w
+    """
+    n, k = code["n"], code["k"]
+    sketch = n * per_bit_entropy - (n - k)
     return {
-        "trials": trials,
-        "distinct_codeword_keys": len(codeword_keys),
-        "distinct_bit_keys": len(bit_keys),
-        "codeword_key_space": 2**k,
-        "bit_key_space": 2**FACE_BITS,
-        "enrolled_bits_reproduced": reproduced,
+        "lb_sketch": max(0.0, sketch),
+        "lb_code_dimension": k,
+        "lb": max(0.0, min(sketch, k)),
     }
 
 
 def bit_min_entropy(n_faces, n_bits):
     """
-    Min-entropy of the n_bits sign bits the extractor keeps, over a population of
-    embeddings. Reported per bit and summed; the sum is an upper bound on lb for the
-    fixed derivation, and an over-estimate to the extent the bits are correlated.
+    Per-bit min-entropy of the sign bits the extractor keeps, over a population of
+    embeddings, and its sum.
 
-    The population here is biometric_sim's synthetic embeddings, so the number below is a
-    demonstration of the measurement, not a figure for a real face corpus.
+    The sum is exact only if the bits are independent. Embedding dimensions are not, so
+    the real joint figure is lower; the population here is biometric_sim's synthetic
+    embeddings, so this demonstrates the measurement rather than fixing a value for a
+    deployment.
     """
     rows = []
     for i in range(n_faces):
@@ -160,84 +162,198 @@ def bit_min_entropy(n_faces, n_bits):
     bits = np.array(rows)
     p1 = bits.mean(axis=0)
     per_bit = -np.log2(np.maximum(np.maximum(p1, 1 - p1), 1e-12))
-    # unique patterns seen, as a second, correlation-aware (but sample-limited) view
-    patterns = len({row.tobytes() for row in bits})
     return {
         "faces": n_faces,
         "bits_kept": n_bits,
-        "min_entropy_sum_bits": float(per_bit.sum()),
-        "min_entropy_mean_per_bit": float(per_bit.mean()),
-        "distinct_patterns": patterns,
-        "note": "synthetic population (biometric_sim); method demonstration, not a corpus figure",
+        "per_bit_min_entropy": float(per_bit.mean()),
+        "sum_bits": float(per_bit.sum()),
+        "distinct_patterns": len({row.tobytes() for row in bits}),
+        "caveat": "synthetic population, independence assumed; both make this an over-estimate",
+    }
+
+
+def verify_derivations(k, trials):
+    """
+    On the real decoder: h(c) takes at most 2^k values, and Rep returns the enrolled bits
+    exactly, so a key derived from those is capped by the biometric rather than by k.
+    """
+    code = galois.BCH(FACE_BITS, k)
+    GF = code.field
+    rng = np.random.default_rng(20261009)
+    codeword_keys, bit_keys, reproduced = set(), set(), 0
+    for _ in range(trials):
+        bits = GF(rng.integers(0, 2, FACE_BITS, dtype=np.uint8))
+        m = GF(rng.integers(0, 2, k, dtype=np.uint8))
+        c = code.encode(m)
+        sketch = bits + c
+        noisy = np.array(bits).copy()
+        noisy[rng.choice(FACE_BITS, int(code.t), replace=False)] ^= 1
+        m_rec, n_err = code.decode(GF(noisy) + sketch, errors=True)
+        if n_err < 0:
+            continue
+        c_rec = code.encode(m_rec)
+        bits_rec = sketch + c_rec
+        codeword_keys.add(h(np.packbits(np.asarray(c_rec)).tobytes()))
+        bit_keys.add(h(np.packbits(np.asarray(bits_rec)).tobytes()))
+        reproduced += int(np.array_equal(np.asarray(bits_rec), np.asarray(bits)))
+    return {
+        "trials": trials,
+        "distinct_codeword_keys": len(codeword_keys),
+        "distinct_bit_keys": len(bit_keys),
+        "enrolled_bits_reproduced": reproduced,
+    }
+
+
+def sensitivity(code, h_values):
+    """
+    lb of one code as the biometric's per-bit min-entropy varies.
+
+    h is the quantity hardest to pin down without a face corpus, and the one a reviewer
+    will question, so the dependence is reported rather than a single number. The sketch
+    bound vanishes at h = 1 - k/n, which is a property of the code alone.
+    """
+    n, k = code["n"], code["k"]
+    return {
+        "h_zero": 1 - k / n,
+        "rows": [{"h": hv, "lb": max(0.0, min(n * hv - (n - k), k))} for hv in h_values],
+    }
+
+
+def guessing(lb, size):
+    total = 2**lb * size
+    return {
+        "lb": lb,
+        "dict": size,
+        "log2_space": math.log2(total),
+        "seconds": total * HASHES_PER_CANDIDATE / HASH_RATE,
     }
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trials", type=int, default=400)
-    ap.add_argument("--faces", type=int, default=2000)
+    ap.add_argument("--faces", type=int, default=3000)
     args = ap.parse_args()
 
-    print(f"Configured face extractor: BCH({FACE_BITS}, {FACE_BCH_K})")
-    table = code_table()
-    configured = next(r for r in table if r["k"] == FACE_BCH_K)
-    print(f"  corrects t = {configured['t']} of {FACE_BITS} bits, code rate {configured['rate']:.3f}")
-    print(f"  lb under the published derivation r_i = h(c): {configured['lb_codeword']} bits")
-    print(f"  Reed-Solomon path (simulated biometric, FE_K = {FE_K} bytes): {FE_K * 8} bits")
-
-    print("\nError tolerance against key entropy over the BCH(63, k) family")
-    print(f"  {'k':>3} {'t':>3} {'lb':>4}   " + "  ".join(f"FRR@p={p:<4}" for p in FLIP_RATES[:5]))
-    for r in table:
-        cells = "  ".join(f"{r[f'frr_p{p}']:>9.2e}" for p in FLIP_RATES[:5])
-        mark = "  <- configured" if r["k"] == FACE_BCH_K else ""
-        print(f"  {r['k']:>3} {r['t']:>3} {r['lb_codeword']:>4}   {cells}{mark}")
-
-    print("\nOff-line guessing against the stored (HRID_i, HD1, UG_i): Theorem 1's 2^lb |D|")
-    print("  Each candidate (PW_i, r_i) costs two hashes: derive RID_i and D1, then check UG_i.")
-    print(f"  {'lb':>4} {'|D|':>6} {'search space':>14} {'at 10^9 h/s':>14}")
-    guesses = []
-    for name, size in PASSWORD_DICTS.items():
-        for k in (FACE_BCH_K, 24, 36, 63):
-            total = 2**k * size
-            seconds = total * HASHES_PER_CANDIDATE / HASH_RATE
-            guesses.append({"lb": k, "dict": name, "log2_space": math.log2(total), "seconds": seconds})
-            print(f"  {k:>4} {name:>6} {'2^' + f'{math.log2(total):.1f}':>14} {human_time(seconds):>14}")
-    print("  For comparison, a reader taking r_i at the length it is carried in, 256 bits,")
-    print(f"  would read the same term as a search space of 2^{math.log2(2**256 * 10**6):.0f}.")
-
-    print(f"\nVerifying both derivations on the real BCH({FACE_BITS}, {FACE_BCH_K}) decoder")
-    ver = verify_lb_empirically(FACE_BCH_K, args.trials)
-    print(
-        f"  r_i = h(c):             {ver['distinct_codeword_keys']} distinct keys in "
-        f"{ver['trials']} enrolments, out of a space of 2^{FACE_BCH_K}"
-    )
-    print(
-        f"  r_i = h(bits || salt):  {ver['distinct_bit_keys']} distinct keys, out of a space of "
-        f"2^{FACE_BITS}; enrolled bits reproduced exactly in "
-        f"{ver['enrolled_bits_reproduced']}/{ver['trials']} cases at the full t-bit flip budget"
-    )
+    assert sorted(bch_family(63)) == sorted(
+        (int(galois.BCH(63, k).t), k) for k in (1, 7, 10, 16, 18, 24, 30, 36, 39, 45, 51, 57)
+    ), "BCH enumeration must agree with the decoder"
 
     ent = bit_min_entropy(args.faces, FACE_BITS)
-    print(f"\nMin-entropy of the {FACE_BITS} kept bits over {args.faces} embeddings")
+    hbit = ent["per_bit_min_entropy"]
+    print(f"Per-bit min-entropy of the {FACE_BITS} kept bits, over {args.faces} embeddings: h = {hbit:.3f}")
+    print(f"  ({ent['distinct_patterns']} distinct patterns; {ent['caveat']})")
+
+    print(f"\nFeasibility: a code-offset extractor needs H2(p) < h = {hbit:.3f}")
+    for p in FLIP_RATES:
+        ok = "feasible" if h2(p) < hbit else "INFEASIBLE at any code length"
+        print(
+            f"  p = {p:.2f}:  H2(p) = {h2(p):.3f}   {ok}"
+            + (f", asymptotic yield {hbit - h2(p):.3f} bits per biometric bit" if h2(p) < hbit else "")
+        )
+
+    configured_t = int(galois.BCH(FACE_BITS, FACE_BCH_K).t)
+    print(f"\nBest BCH code at each length, for a false reject rate under {TARGET_FRR:g}")
     print(
-        f"  sum {ent['min_entropy_sum_bits']:.1f} bits "
-        f"({ent['min_entropy_mean_per_bit']:.3f} per bit), "
-        f"{ent['distinct_patterns']} distinct patterns"
+        f"  {'p':>5} {'n':>5} {'t':>4} {'k':>5} {'rate':>6} {'FRR':>9} "
+        f"{'lb sketch':>10} {'lb (k)':>7} {'lb':>6} {'asympt.':>8}"
     )
-    print(f"  {ent['note']}")
+    grid = []
+    for p in FLIP_RATES:
+        for n in CODE_LENGTHS:
+            code = best_code(n, p, TARGET_FRR)
+            if code is None:
+                print(f"  {p:>5.2f} {n:>5}    --     --      --        --  no code meets the target")
+                continue
+            bounds = lb_of(code, hbit)
+            row = {**code, **bounds, "p": p, "asymptotic": max(0.0, n * (hbit - h2(p)))}
+            grid.append(row)
+            if n == FACE_BITS and code["k"] != FACE_BCH_K:
+                # the configured code at the same p, for a like-for-like reading
+                cfg = {"n": FACE_BITS, "k": FACE_BCH_K, "t": configured_t}
+                grid.append(
+                    {
+                        **cfg,
+                        "rate": FACE_BCH_K / FACE_BITS,
+                        "frr": frr_exact(FACE_BITS, configured_t, p),
+                        **lb_of(cfg, hbit),
+                        "p": p,
+                        "asymptotic": max(0.0, FACE_BITS * (hbit - h2(p))),
+                        "configured": True,
+                    }
+                )
+            mark = "  <- configured" if (n == FACE_BITS and code["k"] == FACE_BCH_K) else ""
+            print(
+                f"  {p:>5.2f} {n:>5} {code['t']:>4} {code['k']:>5} {code['rate']:>6.3f} "
+                f"{code['frr']:>9.1e} {bounds['lb_sketch']:>10.1f} "
+                f"{bounds['lb_code_dimension']:>7} {bounds['lb']:>6.1f} "
+                f"{row['asymptotic']:>8.1f}{mark}"
+            )
+
+    configured = {"n": FACE_BITS, "k": FACE_BCH_K, "t": int(galois.BCH(FACE_BITS, FACE_BCH_K).t)}
+    configured["rate"] = configured["k"] / configured["n"]
+    configured.update(lb_of(configured, hbit))
+    for p in FLIP_RATES:
+        configured[f"frr_p{p}"] = frr_exact(FACE_BITS, configured["t"], p)
+    print(f"\nAs configured: BCH({FACE_BITS}, {FACE_BCH_K}), corrects t = {configured['t']}")
+    print(
+        f"  the sketch leaves {configured['lb_sketch']:.1f} bits, the code dimension caps at "
+        f"{configured['lb_code_dimension']}, so lb = {configured['lb']:.1f}"
+    )
+    print(f"  Reed-Solomon path (simulated biometric): FE_K = {FE_K} bytes, lb capped at {FE_K * 8} bits")
+
+    sens = sensitivity(configured, [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6])
+    print("\nHow lb of the configured code depends on h, the quantity a face corpus would fix")
+    print("  " + "  ".join(f"h={r['h']:.2f}" for r in sens["rows"]))
+    print("  " + "  ".join(f"{r['lb']:>6.1f}" for r in sens["rows"]))
+    print(
+        f"  The sketch discloses n - k = {configured['n'] - configured['k']} of the "
+        f"{configured['n']} bits, so this code extracts nothing at all once"
+    )
+    print(
+        f"  the face bits carry less than h = {sens['h_zero']:.3f} bits of min-entropy each. "
+        f"The synthetic\n  population above gives h = {hbit:.2f}, the most favourable value "
+        f"there is; a real corpus can only\n  lower it, which lowers lb with it."
+    )
+
+    print("\nOff-line guessing of the device's stored (HRID_i, HD1, UG_i)")
+    print(f"  {'lb':>5} {'|D|':>6} {'search space':>14} {'at 10^9 h/s':>14}")
+    guesses = []
+    lb_points = sorted({round(configured["lb"]), 16, 32, 64, 128})
+    for name, size in PASSWORD_DICTS.items():
+        for lb in lb_points:
+            g = guessing(lb, size)
+            g["dict_name"] = name
+            guesses.append(g)
+            space = f"2^{g['log2_space']:.1f}"
+            print(f"  {lb:>5} {name:>6} {space:>14} {human_time(g['seconds']):>14}")
+
+    ver = verify_derivations(FACE_BCH_K, args.trials)
+    print(
+        f"\nOn the real BCH({FACE_BITS}, {FACE_BCH_K}) decoder, {ver['trials']} enrolments at the "
+        f"full t-bit flip budget"
+    )
+    print(f"  r_i = h(c):            {ver['distinct_codeword_keys']} distinct keys, space 2^{FACE_BCH_K}")
+    print(
+        f"  r_i = h(w || salt):    {ver['distinct_bit_keys']} distinct keys, and the enrolled bits "
+        f"came back exactly in {ver['enrolled_bits_reproduced']}/{ver['trials']} cases"
+    )
 
     out = save_json(
         "key_entropy.json",
         {
             "machine": machine_info(),
             "face_bits": FACE_BITS,
-            "configured_k": FACE_BCH_K,
+            "configured": configured,
             "rs_lb_bits": FE_K * 8,
+            "target_frr": TARGET_FRR,
             "flip_rates": FLIP_RATES,
-            "code_table": table,
-            "verification": ver,
+            "code_lengths": CODE_LENGTHS,
+            "per_bit_min_entropy": hbit,
             "bit_entropy": ent,
-            "password_dicts": PASSWORD_DICTS,
+            "grid": grid,
+            "sensitivity": sens,
+            "verification": ver,
             "offline_guessing": guesses,
         },
     )

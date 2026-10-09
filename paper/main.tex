@@ -23,8 +23,9 @@
 \begin{document}
 
 \title{TITLE GOES HERE}
-% A title has to name the object (first-image-commitment avatar authentication) and
-% the contribution (an analysis plus the three fixes), not just the topic.
+% Name the object (first-image-commitment avatar authentication) and the contribution.
+% The genre here is "analysis of X and an improved protocol", which reviewers in this
+% area know; a title in that shape reads as constructive rather than as an attack.
 
 \author{Utkarsh Shukla \and COAUTHOR}
 \institute{Department of ..., National Institute of Technology Karnataka, Surathkal, India\\
@@ -33,17 +34,18 @@
 \maketitle
 
 \begin{abstract}
-% 150--250 words, in this order, one or two sentences each:
+% 150--250 words. Lead with the repaired scheme, not with the criticism:
 %   1. the setting: avatar authentication in the metaverse, and what a first-image
 %      commitment is meant to buy.
-%   2. what this work does: a reproduction of the scheme and a measured analysis of
-%      three parameters its security and cost analysis leaves unquantified.
-%   3. the three findings, with their numbers: login cost is linear in the number of
-%      registered users and a forged login always pays the full scan; the biometric key
-%      length lb in the security bound equals the error-correcting code's dimension, 16
-%      bits for a face-usable code; the two masked login messages leave 64 and 160 bits
-%      of nonce unmasked.
-%   4. the three fixes and what they cost.
+%   2. what this work does: a full instantiation of the scheme, which fixes the
+%      quantities its analysis leaves free, and a hardened variant.
+%   3. what the instantiation shows, with numbers: the claimed perfect forward security
+%      does not hold, because login performs no public-key operation and the value it
+%      relies on is stored in the clear on the server; server cost is linear in the user
+%      base, not constant; and Theorem 1's lb is a bit length where it has to be an
+%      entropy, which for a face modality at usable error tolerance is about 15 bits.
+%   4. the hardened variant and its measured cost: still the cheapest of the compared
+%      set by 25 percent.
 %   5. one sentence that the implementation and the experiments are available.
 \keywords{Metaverse \and Avatar authentication \and Fuzzy extractor \and
 Biometric key \and Protocol analysis.}
@@ -63,21 +65,24 @@ Biometric key \and Protocol analysis.}
 %     State plainly what it claims: ROR-model session-key secrecy, constant 6Th server
 %     cost, 1312-bit login.
 %
-% P3  The gap. Each of those three claims rests on a quantity the paper does not fix:
-%     the number of records the server must try, the entropy lb of the biometric key,
-%     and the length of the mask relative to the payload. Say that this paper fixes all
-%     three by building the scheme and measuring it. THIS IS THE CONTRIBUTION PARAGRAPH:
-%     a reviewer looking for novelty will read this one and stop, so it has to carry the
-%     numbers.
+% P3  THE THESIS PARAGRAPH. A reviewer looking for novelty reads this one and stops, so
+%     it carries the numbers. The scheme's efficiency comes from performing no public-key
+%     operation during a session -- Table V charges 8Th + Tf and 6Th, zero point
+%     multiplications, where each of the five compared schemes performs three to seven per
+%     side. That single choice is the source of the claimed advantage and is also what
+%     makes forward secrecy impossible. Say that this paper instantiates the scheme, which
+%     fixes three quantities the analysis leaves free, and that each of the three claims
+%     resting on them needs correcting. Then say the repairs cost what the comparison left
+%     out and the scheme still comes out 25% cheaper than the next cheapest.
 %
 % P4  Contributions, as a list of four:
 %       - a complete, working implementation of all four phases, with a real camera
 %         biometric path, reproducing Tables IV--IX of \cite{chen2026avatar};
-%       - three measured findings (name them with their numbers);
-%       - three fixes, implemented and measured, that cost no extra round and no extra
-%         bits on the wire;
+%       - three findings, each against a stated claim and each with a number;
+%       - a hardened variant with all three repairs, costed in the original's own units
+%         and measured here, that stays the cheapest of the compared set;
 %       - an executed security battery: 18 attacks against the running system.
-%     Close with the paper's road map.
+%     Close with the road map.
 
 % =====================================================================
 \section{Related Work}
@@ -119,23 +124,55 @@ Biometric key \and Protocol analysis.}
 % give the agreement, since that is what licenses the rest of the paper.
 
 % =====================================================================
-\section{Login Cost Against the Size of the User Base}
-% The strongest finding; put it first.
+\section{Forward Secrecy}
+% The strongest finding, and the only one that contradicts an explicit claim. It needs no
+% experiment to make the argument -- the experiment only confirms it.
 %
-% 4.1 The observation. MSG1 = {MS1, MS2, T1} carries no identifier, by design, so the
+% 4.1 The claim. Quote Section V-6 of \cite{chen2026avatar} in full, once: the scheme is
+%     said to keep past session keys secret even against an adversary holding "all
+%     long-term secret values", because D1, D2 and RID_i "are not exposed over the public
+%     channel". Note that Section III of the same paper positions forward secrecy as a
+%     property the DY-only analyses of prior work cannot establish, and that the
+%     conclusion repeats the claim, so it is load-bearing rather than incidental.
+%
+% 4.2 Why it cannot hold, structurally. Table V charges login 8Th + Tf on the user side
+%     and 6Th on the server side: no elliptic-curve point multiplication on either side.
+%     Every session-specific value is a nonce transmitted under a mask keyed on long-term
+%     secrets. A session key agreed without a public-key operation cannot survive
+%     compromise of the long-term values it is derived from. State this as a short
+%     proposition; it follows from the paper's own cost table and needs nothing else.
+%
+% 4.3 Why the argument in Section V-6 is circular. D1 and RID_i are themselves long-term
+%     values -- established once at registration, used in every session, never refreshed
+%     -- so an adversary granted "all long-term secret values" has them by assumption.
+%     Worse, Section IV-B stores both in the clear: "The SS_j stores {avt_i, RID_i, D1,
+%     FI_i, x3} locally". One scenario-server database breach, not a device compromise,
+%     is the realistic path.
+%
+% 4.4 Executed. The three-step recovery (unmask MS1 for x4; unmask MS3 for D2 and x5;
+%     recompute SK) against the stored record and a recorded transcript, confirmed
+%     against the transcript's own MS4. Table~\ref{tab:attacks}, last row.
+%
+% 4.5 What it costs to repair -- forward to Section 7. Keep the tone here flat and
+%     factual: state the finding once, do not argue it twice.
+
+% =====================================================================
+\section{Login Cost Against the Size of the User Base}
+%
+% 5.1 The observation. MSG1 = {MS1, MS2, T1} carries no identifier, by design, so the
 %     server cannot index its store: it unmasks MS1 and recomputes MS2 against each
 %     registered (RID_i, D1) in turn. Table V's 6Th is the cost of one such trial, which
 %     is the whole cost only when the first record matches.
 %
-% 4.2 Consequence for a genuine login (N/2 trials on average) and for a forged one
+% 5.2 Consequence for a genuine login (N/2 trials on average) and for a forged one
 %     (always N, because nothing matches and the loop cannot exit early). The second is
 %     the sharper one: it needs no credential.
 %
-% 4.3 Measurement. Point at Table~\ref{tab:scalability} and Fig.~\ref{fig:scalability}.
+% 5.3 Measurement. Point at Table~\ref{tab:scalability} and Fig.~\ref{fig:scalability}.
 %     Give the fit and the R^2. Then restate it in the original's own Table IV timing so
 %     the result does not depend on this machine: 2 hashes per record x Th x N.
 %
-% 4.4 The fix: a pseudonym-indexed MSG1. Describe the ratchet
+% 5.4 Forward to Section 7 for the repair: a pseudonym-indexed MSG1. Describe the ratchet
 %     P^(k+1) = h(P^(k) || SK), the two-pseudonym window that survives a lost MSG2, and
 %     why it does not weaken unlinkability (a fresh pseudorandom value each session; the
 %     server learns the identity it recovers anyway). Cost: +160 bits on the user side
@@ -151,32 +188,45 @@ Biometric key \and Protocol analysis.}
 \input{tables/tbl_scalability}
 
 % =====================================================================
-\section{The Biometric Key Length in the Security Bound}
+\section{The Biometric Key Entropy in Theorem~1}
 %
-% 5.1 Theorem 1 of \cite{chen2026avatar} bounds the advantage with a term
-%     q_s / (2^{lb-1}|D|). Show where lb bites: the device stores
-%     HRID_i = RID_i xor h(ID_i||PW_i||r_i), HD1, and UG_i, so an adversary with the
-%     device guesses (PW_i, r_i) and checks against UG_i at two hashes a candidate.
+% 6.1 The bound. Theorem 1 of \cite{chen2026avatar} carries a term q_s / (2^{lb-1}|D|)
+%     and defines lb as "the bit length of the biometric key r_i". Show where lb bites:
+%     the device stores HRID_i = RID_i xor h(ID_i||PW_i||r_i), HD1 and UG_i, so an
+%     adversary reading the device off-line guesses (PW_i, r_i), derives RID_i and D1 from
+%     the first two and checks against the third at two hashes a candidate. 2^lb |D| is
+%     the whole of the work.
 %
-% 5.2 What lb is. A face modality cannot use a byte-level code, so the extractor is a
-%     fuzzy commitment \cite{juels1999fuzzy}: r_i = h(c) with c a codeword of a random
-%     k-bit message, which takes 2^k values whatever the biometric contributes.
-%     lb = k, exactly, and an adversary holding the public helper data enumerates the
-%     message rather than the key.
+% 6.2 Length is not entropy. This is the finding, and it is about the bound rather than
+%     about any instantiation: the paper leaves the fuzzy extractor abstract, citing only
+%     the Gen/Rep interface of \cite{dodis2008fuzzy}. A face modality has to be handled by
+%     a fuzzy commitment over bits \cite{juels1999fuzzy}, and the standard entropy loss of
+%     a code-offset sketch is n - k. Writing h for the per-bit min-entropy of the n
+%     quantised biometric bits and p for the bit flip rate between captures:
 %
-% 5.3 Why k cannot simply be raised: Table~\ref{tab:key-entropy} and
-%     Fig.~\ref{fig:keyentropy}. Over BCH(63,k), tolerance and dimension trade one for
-%     one; the setting a face needs (t = 11 of 63) gives k = 16. Give the resulting
-%     search: 2^36 with |D| = 10^6, about two minutes at 10^9 hashes per second.
+%         lb <= n h - (n - k),   feasible only if H_2(p) < h,   ceiling ~ n(h - H_2(p)).
 %
-% 5.4 The fix. Rep recovers the enrolled bits exactly as sketch xor c, so derive
-%     r_i = h(bits || salt) instead. lb becomes the min-entropy of the biometric,
-%     bounded by n = 63 rather than by k = 16; the public salt restores the per-enrolment
-%     separation the codeword derivation gave. Same helper data up to the salt, same
-%     round count, one extra hash input. Report the verification on the real decoder and
-%     the measured min-entropy, and say plainly that the min-entropy figure is measured
-%     on a synthetic population and that a face corpus is needed to fix it for a
-%     deployment -- a reviewer will look for exactly that caveat.
+%     State these three as a short proposition. The first is \cite{dodis2008fuzzy}; the
+%     second and third follow from requiring the code rate to sit above 1 - h and below
+%     1 - H_2(p) at once. Note that lb is therefore set by the modality's bit budget n,
+%     which is outside the protocol entirely.
+%
+% 6.3 What that gives for a face. Table~\ref{tab:key-entropy} and Fig.~\ref{fig:keyentropy}.
+%     The configured BCH(63,16) discloses 47 of 63 bits, so it extracts nothing once the
+%     face bits carry under h = 0.746 each -- a property of the code alone, needing no
+%     measurement, and the number to put in the abstract alongside lb = 15.
+%
+% 6.4 Meet the obvious objection before the reviewer makes it. h is the one quantity a
+%     face corpus would fix, and ours is measured on a synthetic population. Give the
+%     sensitivity row: lb falls from 16 at h = 1 to zero at h = 0.75, so the synthetic
+%     figure is the favourable end and the conclusion strengthens as h falls. Say this
+%     plainly in the body, not in a footnote.
+%
+% 6.5 The lever, forward to Section 7: the bit budget n, not anything inside the protocol.
+%     63 -> 511 bits at p = 0.05 takes lb from 15 to 193. Be honest about the constraint:
+%     n is bounded by the embedding (SFace gives 128 dimensions), and taking more bits per
+%     dimension lowers h, so what must be maximised is n(h - H_2(p)) -- which argues for a
+%     higher-dimensional embedding rather than finer quantisation.
 
 \begin{figure}[t]
 \centering
@@ -244,6 +294,39 @@ Biometric key \and Protocol analysis.}
 \input{tables/tbl_commitment}
 
 % =====================================================================
+\section{A Repaired Variant}
+% The contribution section. Everything before it motivates; this one delivers, and it is
+% where a reader who skims should land.
+%
+% 8.1 The three repairs, one short subsection each, as deltas on the original rather than
+%     as a new protocol:
+%       R1 forward secrecy. An ephemeral Diffie--Hellman value replaces the per-session
+%          nonce rather than being added to it: x_4 becomes the user's ephemeral point and
+%          x_5 the server's, and the shared secret enters SK. Give the modified MSG1/MSG2
+%          in full -- it is the only place the paper needs new protocol text. +2Tm per
+%          side; +160 bits on each of MS1 and MS3, a point being 320 bits in the size
+%          model where a nonce is 160.
+%       R2 indexable login. The one-time pseudonym and the ratchet P^(k+1) = h(P^(k)||SK),
+%          with the current and next pseudonym retained so a lost MSG2 does not
+%          desynchronise them. Argue unlinkability in one sentence. +1Th per side, +160
+%          bits user to server.
+%       R3 mask coverage. Counter-mode expansion. +1Th per side, nothing on the wire.
+%     Plus the registration-side change to the key derivation from Section 6, which costs
+%     no login operation and no login traffic.
+%
+% 8.2 Security argument. A sketch, not a full proof, but it must exist or a reviewer in
+%     this area will ask: which games of Theorem 1 change, why the Diffie--Hellman term
+%     replaces the long-term one in the forward-secrecy case, and how the lb term moves
+%     under Section 6's analysis. Say explicitly what is not reproved.
+%
+% 8.3 Cost. Table~\ref{tab:repaired}. The headline: repaired, the scheme is still 25%
+%     cheaper in computation than the next cheapest of the compared set, and moves from
+%     first to fourth of six in communication. This is a positive result about the
+%     original design and should be stated as one.
+
+\input{tables/tbl_repaired}
+
+% =====================================================================
 \section{Security Evaluation}
 % The claims of Section V of \cite{chen2026avatar}, each run against the running system
 % rather than argued. Table~\ref{tab:attacks}. Two paragraphs:
@@ -253,33 +336,38 @@ Biometric key \and Protocol analysis.}
 %   wrongly tagged interaction notifications, a deepfake against FI_i. Name the check
 %   that rejected each class, not just the count.
 %
-%   What did not: login performs no ephemeral key agreement, so an adversary holding D1
-%   and a recorded transcript reconstructs the session key of every past session. Say
-%   that this is a property of the construction rather than of the implementation, and
-%   what it would cost to add (an ephemeral EC Diffie--Hellman in MSG1/MSG2, i.e. 2Tm
-%   per side and 320 bits per message, against the original's own Table IV and VI).
+%   What did not: the forward-secrecy row, which is Section 4's finding. Refer back, do
+%   not re-argue it here -- one sentence and a pointer.
+%
+%   Then the same battery against the repaired variant of Section 8, so the table has two
+%   outcome columns and the forward-secrecy row flips. That contrast is the single most
+%   persuasive thing in the paper; make sure the table shows it.
 
 \input{tables/tbl_attacks}
 
 % =====================================================================
 \section{Discussion}
-% 8.1 Results and achievements, gathered in one place -- the conference instructions ask
-%     for this as a section of its own. One short paragraph per finding: what was
-%     claimed, what was measured, what the fix costs. A compact summary table of the
-%     three fixes against (extra rounds, extra bits, extra Th, what it buys) would do
-%     more work here than prose.
-% 8.2 Threats to validity. The min-entropy figure is synthetic. The timings are
-%     single-machine, which is why the headline results are also restated in the
-%     original's Table IV units. The commitment fix is analysed, not implemented.
-% 8.3 Generality: the pattern -- a proof parameterised by a quantity the instantiation
-%     silently fixes -- is not specific to this scheme, and the same check applies to
+% 9.1 Results and achievements, gathered in one place -- the conference instructions ask
+%     for this as a section of its own. Open with the positive result: the architecture
+%     survives all three repairs and remains the cheapest of the compared set. Then one
+%     short paragraph per finding: what was claimed, what the instantiation showed, what
+%     the repair costs.
+% 9.2 Threats to validity, stated by you rather than by a reviewer. The per-bit entropy
+%     figure is synthetic, and the direction of that error favours the paper's conclusion.
+%     Timings are single-machine, which is why every headline number is also given in the
+%     original's own Table IV units. The commitment repair is analysed, not implemented.
+%     Whether the compared schemes also require a linear scan is not established here.
+% 9.3 Generality: the pattern -- a security argument parameterised by a quantity that only
+%     the instantiation fixes, and a cost comparison that omits the operation a claimed
+%     property requires -- is not specific to this scheme. The same two checks apply to
 %     \cite{ryu2022metaverse,kim2023did,patwe2024metaverse}.
 
 % =====================================================================
 \section{Conclusion}
-% Four or five sentences. What was built, the three measured findings with numbers, the
-% three fixes and their cost, and one concrete next step (a face corpus to fix lb for a
-% deployment, and an end-to-end implementation of the tolerant commitment).
+% Four or five sentences. What was built; the three findings with their numbers; the
+% repaired variant and the one number that matters (still 25% cheaper than the next
+% cheapest); and one concrete next step -- a face corpus to fix h, and an end-to-end
+% implementation of the tolerant commitment.
 
 \bibliographystyle{splncs04}
 \bibliography{refs}

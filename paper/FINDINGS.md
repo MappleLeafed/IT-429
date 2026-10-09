@@ -1,186 +1,238 @@
 # Findings, with the number and where it comes from
 
-Every figure below is produced by a script in `bench/`. Nothing here is transcribed by
-hand. To regenerate the whole set:
+Three of the scheme's headline claims rest on a quantity its analysis leaves free. Fixing
+those quantities by building the scheme is what this work does. Every figure below is
+produced by a script in `bench/`; nothing here is transcribed by hand.
 
 ```
-python bench/scalability.py --label laptop
-python bench/key_entropy.py
-python bench/avatar_commitment.py
-python bench/masking.py
-python bench/attacks.py
+python bench/primitives.py --label laptop      # Table IV on this machine
+python bench/scalability.py --label laptop     # Finding 2
+python bench/key_entropy.py                    # Finding 3
+python bench/masking.py                        # Finding 4
+python bench/avatar_commitment.py              # Finding 5
+python bench/attacks.py                        # the battery, incl. Finding 1
+python bench/repaired.py --label laptop        # what the repairs cost
 python bench/plots_findings.py --label laptop
 python bench/tables.py --label laptop
 ```
 
-Results land in `bench/results/`, and `tables.py` copies the tables and figures into
-`paper/tables/` and `paper/figures/`.
+Results land in `bench/results/`; `tables.py` copies tables and figures into `paper/`.
 
 ---
 
-## Finding 1 — login cost is linear in the number of registered users
+## The thesis
+
+The scheme's efficiency comes from performing **no public-key operation during a session**.
+Table V charges login `8Th + Tf` on the user side and `6Th` on the server side — zero
+elliptic-curve point multiplications, where every one of the five schemes it is compared
+against performs three to seven per side. That single choice is the source of its claimed
+3–5x advantage, and it is also what makes forward secrecy impossible.
+
+Restoring the property costs what the comparison left out — and the scheme survives it
+(see "What the repairs cost" below). The architecture is sound; it is the analysis that
+needs correcting.
+
+---
+
+## Finding 1 — perfect forward security does not hold
+
+`bench/attacks.py` → `tbl_attacks`
+
+Section V-6 claims it, Section III positions it as a gap in prior work, and the conclusion
+repeats it. The argument given:
+
+> "even if an A acquires all long-term secret values and intercepted communication
+> messages, the computation of the session key … still requires knowledge of D1, D2, and
+> RID_i. These values are not exposed over the public channel."
+
+D1 and RID_i *are* long-term secret values — fixed at registration, used in every session,
+never refreshed. And Section IV-B: **"The SS_j stores {avt_i, RID_i, D1, FI_i, x3}
+locally."** In the clear, per user, for the life of the account.
+
+So one scenario-server database breach retroactively yields every past session key:
+
+| step | from | gives |
+|---|---|---|
+| 1 | MS1 ⊕ `h(RID_i‖D1‖T1)` | `avt_i`, `x4` |
+| 2 | MS3 ⊕ `h(avt_i‖D1‖T2)` | `D2`, `x5` |
+| 3 | `h(avt_i‖x4‖D2‖x5‖SID_j‖D1)` | **SK** |
+
+The battery executes exactly this, taking only the stored record and a recorded
+transcript, and confirms the recovered key against the transcript's own MS4.
+
+The structural form is stronger than the demonstration and needs no experiment: a session
+key agreed with no public-key operation cannot survive compromise of the long-term values
+it is derived from. Table V proves the absence of that operation.
+
+**Repair R1.** An ephemeral Diffie–Hellman value *replaces* the per-session nonce rather
+than being added to it: `x4` becomes the user's ephemeral point and `x5` the server's, and
+the shared secret enters SK. +2Tm per side; +160 bits on each of MS1 and MS3, a point
+being 320 bits in the paper's size model where a nonce is 160.
+
+## Finding 2 — login cost is linear in the number of registered users
 
 `bench/scalability.py` → `tbl_scalability`, `fig7`
 
 MSG1 is `{MS1, MS2, T1}` and carries no identifier, so the server unmasks MS1 and
-recomputes MS2 against every registered `(RID_i, D1)` until one matches
-(`find_login_record` in `src/core/server.py`). Table V of the paper charges a constant
-`6Th = 0.0222 ms`; that is the cost of one trial.
+recomputes MS2 against every registered `(RID_i, D1)` until one matches. Table V's `6Th`
+is the cost of one such trial. Nothing in the message is stable across sessions — T1 is
+fresh — so no index is possible; the scan is forced by the design, not by this
+implementation.
 
-| | at N = 10 000 | vs. the paper's constant |
+| at N = 10 000 | | vs. the accounted 0.0222 ms |
 |---|---|---|
-| match found first | 0.012 ms | 0.6x |
-| genuine, average position | 45.5 ms | 2049x |
-| genuine, worst position | 91.6 ms | 4126x |
-| **forged login, no credential** | **90.5 ms** | **4075x** |
-| pseudonym-indexed variant | 0.012 ms | 0.6x |
+| match found first | 0.012 ms | 0.5x |
+| genuine, average position | 44.9 ms | 2021x |
+| **forged login, no credential** | **88.2 ms** | **3971x** |
+| pseudonym-indexed (R2) | 0.012 ms | 0.5x |
 
-Fit on the forged case: `8.88 us x N`, R² = 0.99992.
+Fit on the forged case: `8.9 us x N`, R² = 0.9999. Two hashes per record, so in the
+paper's own `Th = 0.0037 ms` a forged login at N = 10 000 costs **74 ms** of server
+hashing — on their numbers, not ours. A forged MS2 never matches, so it always pays the
+full scan, with no credential of any kind: an unauthenticated amplifier that grows with
+the user base.
 
-The forged case is the one that matters. A genuine login exits early on average halfway
-through; a forged MS2 never matches, so it always pays the full scan, and it needs no
-credential of any kind. Two hashes per record — the 16-bit length field inside MS1
-rejects almost every record before the third — so in the paper's own Table IV server
-timing (`Th = 0.0037 ms`) a forged login at N = 10 000 costs **74 ms**, i.e. 3333x the
-accounted cost, on the paper's numbers rather than ours.
+**Repair R2.** MSG1 carries a one-time pseudonym the server resolves in a single lookup,
+ratcheted `P^(k+1) = h(P^(k) ‖ SK)`, with the current and next pseudonym retained so a lost
+MSG2 does not desynchronise them. +1Th per side, +160 bits user to server. Measured flat
+in N; a forged login becomes one failed lookup.
 
-**Fix (implemented in the bench, measured):** a pseudonym-indexed MSG1. Registration
-also issues `P_i^(0) = h(RID_i || D1 || 0)` and the server keeps `P -> record`. Login
-sends `{P_i^(k), MS1, MS2, T1}`; the server resolves the record in one hash-table lookup
-and then performs exactly the paper's 6Th. After a successful run both sides ratchet
-`P_i^(k+1) = h(P_i^(k) || SK)`, and the server keeps the current and next pseudonym so a
-lost MSG2 does not desynchronise them. `P` is a fresh pseudorandom value each session, so
-it is no more linkable than MS1 or MS2 already are. Cost: +160 bits on the user side of
-Table VI (608 → 768), nothing else. Measured: flat in N, and a forged login becomes one
-failed lookup (0.0003 ms).
-
-## Finding 2 — `lb` in Theorem 1 is the code dimension, and it is 16 bits
+## Finding 3 — `lb` in Theorem 1 is bit length where it should be entropy
 
 `bench/key_entropy.py` → `tbl_key_entropy`, `fig8`
 
-Theorem 1 bounds the advantage with `q_s / (2^(lb-1)|D|)` and says `lb` is the bit length
-of the biometric key `r_i`. It is load-bearing: the device stores
-`HRID_i = RID_i ⊕ h(ID_i||PW_i||r_i)`, `HD1`, and `UG_i`, so an adversary with the device
-guesses `(PW_i, r_i)`, derives `RID_i` and `D1`, and checks against `UG_i` — two hashes a
-candidate, and `2^lb |D|` candidates in all.
+Theorem 1 bounds the advantage with `q_s / (2^(lb-1)|D|)` and defines `lb` as "the bit
+length of the biometric key r_i". Length is not entropy, and `lb` is load-bearing: the
+device stores `HRID_i`, `HD1` and `UG_i`, so an adversary reading it off-line guesses
+`(PW_i, r_i)` and checks against `UG_i` at two hashes a candidate. The work is `2^lb |D|`.
 
-A face cannot use a byte-level code, so the extractor is a fuzzy commitment:
-`r_i = h(c)` where `c` encodes a random `k`-bit message. That takes at most `2^k` values
-however much entropy the face carries, so **`lb = k` exactly** — and an adversary holding
-the public helper data enumerates the message, not the key.
+A face needs a fuzzy commitment over bits. For a code-offset sketch the standard entropy
+loss is `n − k`, so with `h` the per-bit min-entropy of the biometric bits:
 
-`k` cannot simply be raised. Over BCH(63, k):
+> **`lb ≤ n·h − (n − k)`**, and a positive-entropy key exists only if **`H₂(p) < h`**,
+> where `p` is the bit flip rate between captures. When it does, the ceiling is
+> `≈ n(h − H₂(p))` — linear in the bit budget `n`.
 
-| k | t (bits corrected) | lb | FRR at p=0.10 | 2^lb·\|D\| with \|D\|=10⁶ | time at 10⁹ h/s |
-|---|---|---|---|---|---|
-| 10 | 13 | 10 | 3.3e-03 | 2^29.9 | 2.1 seconds |
-| **16** | **11** | **16** | **2.1e-02** | **2^35.9** | **2.2 minutes** |
-| 24 | 7 | 24 | 2.9e-01 | 2^43.9 | 9.3 hours |
-| 36 | 5 | 36 | 6.1e-01 | 2^55.9 | 4.4 years |
+The configured BCH(63,16) discloses **47 of the 63 bits**. It therefore extracts nothing
+at all once the face bits carry under **h = 0.746** each — a property of the code alone,
+needing no measurement. Measured on the face pipeline, `h = 0.98`, the most favourable
+value available, and even then:
 
-BCH(63, 16) — t = 11 of 63 — is what a face needs, and it is what
-`src/core/config.py` was already configured at. A reader taking `r_i` at the length it is
-carried in (256 bits) would read the same term as a search space of 2^276.
+| | lb | off-line search, \|D\|=10⁶ | at 10⁹ h/s |
+|---|---|---|---|
+| **as configured, BCH(63,16)** | **15** | **2^35** | **1.1 minutes** |
+| best at n=63, p=0.05 | 17 | 2^37 | 4.4 min |
+| n=127 | 34 | 2^54 | 1.4 y |
+| n=255 | 86 | 2^106 | 10²² y |
+| n=511 | 193 | 2^213 | — |
 
-**Fix (implemented in `src/core/crypto_utils.py`, tests pass):** `Rep` recovers the
-enrolled bits exactly as `sketch ⊕ c`, so derive `r_i = h(bits || salt)` with a public
-per-enrolment salt instead of `h(c)`. `lb` becomes the min-entropy of the biometric,
-bounded by n = 63 rather than by k = 16 — 5.85e8 years at the same rate — and the salt
-keeps the one property the codeword derivation did give, that two servers enrolling one
-face get unrelated keys. Verified on the real decoder: the enrolled bits are reproduced
-in 400/400 trials at the full t-bit flip budget. Helper data grows by 16 bytes; no extra
-round, no extra message.
+Sensitivity to the one quantity a face corpus would fix:
 
-## Finding 3 — 64 bits of MS1 and 160 bits of MS3 travel unmasked
+| h | 1.00 | 0.95 | 0.90 | 0.85 | 0.80 | 0.75 | 0.70 |
+|---|---|---|---|---|---|---|---|
+| lb | 16.0 | 12.8 | 9.7 | 6.5 | 3.4 | 0.2 | **0** |
+
+The conclusion gets *stronger* as `h` falls, so the synthetic measurement is the
+conservative direction — worth saying before a reviewer does.
+
+**Repair R3.** The lever is the bit budget `n`, not anything inside the protocol: the
+extractor's parameters have to be chosen jointly with the embedding. Going from 63 to 511
+bits at p = 0.05 takes lb from 15 to 193. The honest constraint is that `n` is bounded by
+the embedding (SFace gives 128 dimensions), and taking more bits per dimension lowers `h`;
+what must be maximised is `n(h − H₂(p))`, which argues for a higher-dimensional embedding
+rather than finer quantisation. Separately, deriving `r_i` from the enrolled bits that Rep
+already recovers exactly — salted, so two servers enrolling one face get unrelated keys —
+removes the `k`-bit cap; implemented in `src/core/crypto_utils.py`, 400/400 verified on the
+real decoder. No login operation, no login traffic, 16 bytes of helper data at rest.
+
+## Finding 4 — 64 bits of MS1 and 160 bits of MS3 travel unmasked
 
 `bench/masking.py` → `tbl_masking`, `fig10`
 
-In the paper's own size model (Section VI-C: digest 256 bits, identity or random value
-160) `MS1 = (avt_i || x4) ⊕ h(...)` carries 320 bits under a 256-bit digest and
-`MS3 = (D2 || x5) ⊕ h(...)` carries 416. Table VI costs both payloads in full, so the
-tails are sent.
+In the paper's own size model `MS1` carries 320 bits under a 256-bit digest and `MS3`
+carries 416; Table VI costs both payloads in full, so the tails are sent. Recovered from
+the message bytes with no key material: the whole of `x5`, hence `D2`, hence the server's
+entire contribution to SK; and the low 64 bits of `x4`. SK itself stands on `D1`. What is
+lost is margin — 96 bits of session randomness where the construction intends 160.
 
-Recovered from the message bytes with no key material (verified in the script): the whole
-of `x5`, and with `avt_i` and `SID_j` public, `D2 = h(avt_i||SID_j||x5)` too — the
-server's entire contribution to `SK`. And the low 64 bits of `x4`.
+**Repair.** Counter-mode expansion of both masks. +1Th per side, nothing on the wire.
 
-`SK` itself stands: `D1` is 256 bits and never travels unmasked. What is lost is margin,
-against exactly the adversary Section V admits — one holding the device's stored data,
-and so `D1`. Against that adversary the published construction leaves 96 bits of session
-randomness where it intends 160.
-
-**Fix (already in this implementation):** counter-mode expansion
-`h(0||·) || h(1||·) || …` to the payload length. +1 hash on each message:
-+0.0066 ms user, +0.0037 ms server in the paper's Table IV units. Nothing on the wire.
-
-## Finding 4 — the commitment's tolerance is one parameter serving two opposite needs
+## Finding 5 — the commitment's tolerance is one parameter serving two opposite needs
 
 `bench/avatar_commitment.py` → `tbl_commitment`, `fig9`
 
-`FI_i = h(Img_i || x3)` is a hash, so the avatar-authentication check has no tolerance:
-`Img_i` must be reproduced byte for byte. The appearance quantiser decides both how
-precisely an adversary must reconstruct the avatar to pass, and how little a legitimate
-re-render may drift before it fails — permanently, since `FI_i` was fixed at registration.
+`FI_i = h(Img_i ‖ x3)` is a hash, so the check is exact-match on `Img_i` — and the paper
+specifies `Img_i` only as "the avatar's rendered visual appearance". Whatever map produces
+it carries the entire tolerance budget, and the same precision that rejects an adversary's
+reconstruction rejects a legitimate re-render, permanently, since `FI_i` was fixed at
+registration. Sweeping the quantiser: no resolution both rejects an adversary at 10⁻⁴ and
+accepts a re-render at 10⁻³.
 
-Adversary modelled at its strongest: every discrete feature exact (colours, accessories
-are plainly visible in the scene), relative error only on the continuous parameters.
+This is a specification gap rather than a flaw — frame it that way. **Proposed, not
+implemented:** give the appearance the error-tolerant encoding the scheme already gives
+the biometric.
 
-| quantiser | adversary at 1e-4 accepted | re-render at 1e-3 rejected |
-|---|---|---|
-| 6 bits | 94.2% | 47.8% |
-| 10 bits | 34.8% | 100% |
-| 12 bits | 1.1% | 100% |
-| 16 bits (configured) | 0.0% | 100% |
+## What the repairs cost
 
-No resolution in the sweep both rejects an adversary at 1e-4 and accepts a re-render at
-1e-3. **Proposed (analysed, not implemented end to end):** give the appearance the
-error-tolerant encoding the scheme already gives the biometric, so the two rates can be
-set independently.
+`bench/repaired.py` → `tbl_repaired`
+
+In the paper's own Table IV/VI units:
+
+| | user | server | total | bits |
+|---|---|---|---|---|
+| as published | 21.05 ms | 0.02 ms | 21.08 | 1312 |
+| + R1 forward secrecy | 52.25 | 24.22 | 76.48 | 1632 |
+| + R2 indexable login | 52.26 | 24.23 | 76.49 | 1792 |
+| + R3 mask coverage | 52.27 | 24.23 | **76.50** | **1792** |
+| Patwe & Mane [48] | 67.83 | 34.41 | 102.25 | 1504 |
+| Kim et al. [14] | 62.49 | 56.71 | 119.21 | 1600 |
+| Son et al. [10] | 62.45 | 58.61 | 121.07 | 1856 |
+| Ryu et al. [12] | 62.60 | 60.60 | 123.20 | 1440 |
+| Li et al. [11] | 109.23 | 93.10 | 202.33 | 2336 |
+
+**Repaired, the scheme is still 25% cheaper in computation than the next cheapest of the
+set**, and moves from first to fourth of six in communication. That is the result to lead
+with: the design survives the repairs.
 
 ## Security battery
 
-`bench/attacks.py` → `tbl_attacks`
-
-18 tests against the unmodified Flask application. 15 rejected: replay, expired and
-future timestamps, fabricated MSG1, MSG1 built from a known `avt_i`, single-bit tampering
-of MS1 and of MS2, mismatched MS1/MS2, altered T1, duplicate avatar registration,
-re-registered HID, untagged and wrongly tagged interaction notifications, and a deepfake
-against `FI_i`. Three are properties: session keys differ across logins, MSG1 repeats no
-field across sessions, and — the one the construction does not provide — an adversary
-holding `D1` and a recorded transcript recovers that session's key. Login performs no
-ephemeral key agreement, so there is no forward secrecy; adding it would cost 2Tm per
-side and 320 bits per message in the paper's own units.
+18 tests against the unmodified application. 15 rejected: replay, expired and future
+timestamps, fabricated MSG1, MSG1 built from a known `avt_i`, single-bit tampering of MS1
+and MS2, mismatched MS1/MS2, altered T1, duplicate avatar registration, re-registered HID,
+untagged and wrongly tagged interaction notifications, a deepfake against `FI_i`. Three
+are properties: session keys differ across logins, MSG1 repeats no field across sessions,
+and Finding 1.
 
 ---
 
-# What the submission still needs
+# Submission
 
-Against the six instructions the course gave:
+**ANTIC 2026** — deadline **15 October 2026**, IIIT Lucknow, 21–23 December, Springer CCIS
+(Scopus, EI, DBLP). Full 12–15+ pages, short under 12, minimum 6. Topics include Networks
+Security, Blockchain Technology and IoT, "not limited to". HACER 2026 closed 10 October
+and publishes in ACSAR conditionally — ANTIC is the better target on every axis.
 
-1. **Main contribution and literature gaps highlighted** — the contribution paragraph in
-   §1 and the contribution list carry the three numbers. Each Related Work block has to
-   end on what it leaves open, so §4–§7 have somewhere to start.
-2. **Richer experimental results** — four new experiments beyond the paper's Tables
-   IV–IX, all sweeps rather than single points, plus the 18-test battery.
-3. **A separate results and achievements section** — §8 Discussion, with a summary table
-   of the three fixes against (extra rounds, extra bits, extra Th, what it buys).
-4. **Good-quality figures** — four at 200 dpi, consistent palette, each with a caption
-   that has to state the takeaway and not just the axes.
-5. **Conference reference style** — `splncs04.bst`; `refs.bib` is ready, 14 entries, all
-   verified against the publisher or the paper's own reference list.
-6. **Low similarity, no AI text** — the prose is unwritten by design. `main.tex` carries
-   an outline of what each paragraph must establish and which result backs it, in
-   comments; the sentences are yours. Run the similarity check against
-   `chen2026avatar` before submitting, since §3 restates its notation.
+Against the six course instructions:
 
-Still to do before submission:
+1. **Contribution and gaps** — the thesis paragraph in §1 carries the three numbers.
+2. **Richer experiments** — five experiments beyond Tables IV–IX, all sweeps, plus 18 tests.
+3. **Separate results section** — §8, with the repair-cost table.
+4. **Figures** — four at 200 dpi, consistent palette; captions must state the takeaway.
+5. **Reference style** — `splncs04.bst`; `refs.bib` has 14 verified entries.
+6. **No AI text** — `main.tex` carries an outline of what each paragraph must establish,
+   in comments. **Do not lift the docstrings out of `bench/*.py` into the paper** — they
+   are prose and they are not yours. Run the similarity check against the base paper
+   before submitting, since §3 restates its notation.
 
-- `llncs.cls` and `splncs04.bst` from Springer, placed beside `main.tex`.
-- Check the current CFP page for the submission deadline and page limit, and the
-  template version — do not rely on a date quoted in a chat.
-- Decide the venue. The topic list of one of the two names only "Networks Security",
-  so check both scopes against the abstract before choosing.
-- A face corpus would turn the min-entropy figure in Finding 2 from a method
-  demonstration into a deployment number. This is the first thing a reviewer will ask
-  about, so say in §5.4 that it is synthetic before they do.
-- Author names, affiliation, e-mail, acknowledgements.
+Still to do:
+
+- `llncs.cls` and `splncs04.bst` from Springer, beside `main.tex`.
+- A ProVerif or AVISPA model — this venue family expects a formal tool, and a model
+  showing forward secrecy failing for the original and holding for the repaired version
+  would be the strongest single addition left.
+- An ROR proof sketch for the repaired protocol: which game hops change, and why the
+  `lb` term improves.
+- Your own version of the paper's Table II with a corrected forward-secrecy row.
+- Check whether the compared schemes also require a linear scan. A reviewer who knows
+  that literature will check, so say something honest either way.
+- Author names, affiliation, e-mail.
