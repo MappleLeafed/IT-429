@@ -31,7 +31,7 @@ from werkzeug.serving import make_server
 
 # common puts src/ on sys.path, but the sorted import block below would otherwise reach
 # the src modules first. Do it here explicitly, as eval/biometric_roc.py does.
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "core"))
 
 import biometric_sim
 import crypto_utils

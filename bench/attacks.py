@@ -306,6 +306,22 @@ def login_battery(user, version):
         },
     )
 
+    # The other half of mutual authentication: the client must reject a tampered MSG2.
+    # Nothing is sent back for the server to refuse, so the verdict is the client's.
+    probe, keep_p, carried_p = msg1(user, version)
+    good = post("/api/login", probe).get_json()
+    tampered = dict(good, MS4=flip_bit(good["MS4"]))
+    _, accepted = finish(dict(user), version, probe, tampered, keep_p, carried_p)
+    record(
+        version,
+        "mutual authentication",
+        "one bit flipped in MS4",
+        "MS4 ^ 1",
+        "rejected",
+        401 if not accepted else 200,
+        "client rejects the server" if not accepted else "CLIENT ACCEPTED IT",
+    )
+
     _, _, SK2, _, _ = login(user, version)
     record(
         version,

@@ -2,7 +2,8 @@
 \begin{table}[t]
 \caption{What the three repairs cost, as deltas on Tables~V and~VI and in the published primitive timings.}\label{tab:repaired}
 \centering
-\begin{tabular}{lp{3.0cm}rrrr}
+\footnotesize
+\begin{tabular}{p{2.4cm}p{2.5cm}rrrr}
 \toprule
  & user operations & user & server & total & bits \\
 \midrule
@@ -10,7 +11,7 @@ as published & $8T_h + T_f$ & 21.053 & 0.022 & 21.075 & 1312 \\
 + R1 forward secrecy & $8T_h + 2T_m + T_f$ & 52.253 & 24.222 & 76.475 & 1632 \\
 + R2 indexable login & $9T_h + 2T_m + T_f$ & 52.259 & 24.226 & 76.485 & 1792 \\
 + R3 mask coverage & $10T_h + 2T_m + T_f$ & 52.266 & 24.230 & 76.496 & 1792 \\
-\midrule the next cheapest compared scheme &  & 67.833 & 34.415 & 102.248 & 1504 \\
+\midrule next cheapest compared &  & 67.833 & 34.415 & 102.248 & 1504 \\
 \bottomrule
 \end{tabular}
 \\[2pt]\footnotesize Milliseconds and bits. Repaired, the scheme remains 25\% cheaper in computation than the next cheapest of the compared set, and moves from first to 4th of six in communication.

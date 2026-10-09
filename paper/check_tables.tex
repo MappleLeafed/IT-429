@@ -1,0 +1,26 @@
+% Compiles every generated table at the CCIS text block (122mm x 193mm) without needing
+% llncs.cls, so a table that would overflow the real layout is caught before submission:
+%
+%     cd paper && pdflatex -interaction=nonstopmode check_tables.tex
+%     grep -E "Overfull .hbox|Float too large" check_tables.log
+%
+% Anything it reports is a table that will not fit the two-column CCIS page. Fix it in
+% bench/tables.py -- the column widths and the \footnotesize flags live there -- and
+% regenerate; never edit the files under tables/ by hand.
+\documentclass[10pt]{article}
+\usepackage[textwidth=122mm,textheight=193mm,a4paper]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\graphicspath{{figures/}}
+\begin{document}
+\input{tables/tbl_scalability}
+\input{tables/tbl_repaired}
+\input{tables/tbl_key_entropy}
+\input{tables/tbl_commitment}
+\input{tables/tbl_masking}
+\input{tables/tbl_attacks}
+\input{tables/tbl_symbolic}
+\input{tables/tbl_claims}
+\end{document}

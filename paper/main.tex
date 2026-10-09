@@ -345,8 +345,19 @@ Biometric key \and Protocol analysis.}
 
 % =====================================================================
 \section{Security Evaluation}
-% The claims of Section V of \cite{chen2026avatar}, each run against the running system
-% rather than argued. Table~\ref{tab:attacks}. Two paragraphs:
+% Three artefacts, in this order, because the order is the argument: coverage first, then
+% what a running system does, then what a symbolic adversary can derive.
+%
+% 9.1 Coverage. Table~\ref{tab:claims}: every one of Section V-B's eleven claims against
+%     the run that tested it. Nine are upheld. Lead with that number -- an analysis that
+%     checked everything and found two problems reads very differently from one that
+%     found two problems, and a reviewer deciding whether this is fair work will decide
+%     here. Claim 5 deserves a sentence: it holds, though not for the reason given, since
+%     D2 follows from x_5 and avt_i is public and it is D1 alone that stops the
+%     derivation.
+%
+% 9.2 Executed. Table~\ref{tab:attacks}, every login attack run twice against the same
+%     server. Two paragraphs:
 %
 %   What held: replay, stale and future timestamps, fabricated and tampered MSG1,
 %   mismatched MS1/MS2, duplicate avatar and identity registration, unauthenticated and
@@ -356,11 +367,29 @@ Biometric key \and Protocol analysis.}
 %   What did not: the forward-secrecy row, which is Section 4's finding. Refer back, do
 %   not re-argue it here -- one sentence and a pointer.
 %
-%   Then the same battery against the repaired variant of Section 8, so the table has two
-%   outcome columns and the forward-secrecy row flips. That contrast is the single most
-%   persuasive thing in the paper; make sure the table shows it.
+%   And the row that differs: with the record SS_j stores and a recorded transcript, the
+%   published path yields the past session key and the repaired path does not. That
+%   contrast is the single most persuasive thing in the paper.
+%
+% 9.3 Symbolic. Table~\ref{tab:symbolic}. Say what the instrument is and why it fits:
+%     forward secrecy for one recorded session is a closure question over finitely many
+%     terms, so the closure is computed rather than approximated, and the rules are
+%     complete for the algebra. Then the three things a reviewer will test you on, before
+%     they do: the mask is modelled as covering its whole payload, which is more than the
+%     real one does (Section 6) and so favours the published protocol, which still falls;
+%     XOR is modelled with self-inversion only, which loses nothing here because the two
+%     masks of a session are keyed differently and both take a timestamp; and A6 is a
+%     control -- an adversary holding the long-term values and the session randomness
+%     must break either protocol, and the run asserts it does.
+%
+%     Say plainly that this is not a general verifier: unbounded sessions and injective
+%     agreement are out of its reach, and a ProVerif or AVISPA model would add them.
+
+\input{tables/tbl_claims}
 
 \input{tables/tbl_attacks}
+
+\input{tables/tbl_symbolic}
 
 % =====================================================================
 \section{Discussion}

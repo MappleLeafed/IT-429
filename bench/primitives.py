@@ -22,7 +22,7 @@ import sys
 
 # common puts src/ on sys.path, but the sorted import block below would otherwise reach
 # the src modules first. Do it here explicitly, as eval/biometric_roc.py does.
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "core"))
 
 from biometric_sim import create_biometric_template, rescan_biometric
 from common import PAPER_DEVICES, PAPER_PRIMITIVES, local_device, machine_info, save_json, time_ms

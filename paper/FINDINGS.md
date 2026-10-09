@@ -11,6 +11,8 @@ python bench/key_entropy.py                    # Finding 3
 python bench/masking.py                        # Finding 4
 python bench/avatar_commitment.py              # Finding 5
 python bench/attacks.py                        # the battery, both versions
+python eval/symbolic.py                        # the deduction closure
+python bench/claims.py                         # Section V-B coverage
 python bench/repaired.py --label laptop        # what the repairs cost
 python bench/plots_findings.py --label laptop
 python bench/tables.py --label laptop
@@ -222,6 +224,55 @@ that figure. State this carefully: not that the published measurements are wrong
 the trade-off they imply is sensitive to the EC implementation, and with a current library
 forward secrecy is close to free.
 
+## Coverage of Section V-B
+
+`bench/claims.py` → `tbl_claims`
+
+Eleven numbered claims. **9 of 11 are upheld**, each against the run that tested
+it; the two that are not are claims 4 (offline password guessing) and 6 (perfect forward
+security) — the two whose argument turns on a quantity the paper leaves open. Report the
+ratio, not just the two: an analysis that checked everything and found two problems reads
+very differently from one that found two problems.
+
+Claim 5 is worth a sentence of its own. Resistance to ephemeral secret leakage **holds**,
+though not quite for the reason given: the paper says computing SK needs `D2` and `avt_i`
+as well as `D1`, but `D2` follows from `x5` and `avt_i` is public. `D1` alone is what
+stops the derivation.
+
+## Symbolic analysis
+
+`eval/symbolic.py` → `tbl_symbolic`
+
+Forward secrecy for one recorded session is a closure question over finitely many terms,
+not an unbounded verification problem, so the closure is built directly: hashes free and
+one-way, masks self-inverse, Diffie–Hellman with the usual rule that two public points do
+not give the shared one.
+
+| adversary holds | SK published | SK repaired |
+|---|---|---|
+| A1 the public channel only | secret | secret |
+| A2 + this session's randomness | secret | secret |
+| A3 + the record SS_j stores | **recovered** | secret |
+| A4 + RID_i, D1 from the device | **recovered** | secret |
+| A5 + every long-term value | **recovered** | secret |
+| A6 control: long-term *and* ephemeral | **recovered** | **recovered** |
+
+A6 is a control on the analysis itself: an adversary with both must break either
+protocol, and the run asserts it does. A checker that proved everything secret would be
+saying nothing. Ten further controls cover the deduction rules, including the two cases
+easiest to get wrong — a known payload yields the mask key as a *value* without
+disclosing its preimage, and unmasking chains from one message to the next.
+
+Honest limits, all in the script's header: the mask is modelled as covering its whole
+payload, which is *more* than the real one does (Finding 4) and so favours the published
+protocol, which still falls; XOR is modelled with self-inversion only, which loses nothing
+because the two masks of a session are keyed differently and both take a timestamp; and
+unbounded sessions, injective agreement and the cross-login ratchet are out of scope.
+
+No ProVerif: neither machine could reach a package index to install it. The closure
+checker is not a substitute for a general verifier, but for this question it is the right
+instrument and it runs.
+
 ## Security battery
 
 30 tests against the unmodified application: every login attack run twice, once against
@@ -263,9 +314,9 @@ Against the six course instructions:
 Still to do:
 
 - `llncs.cls` and `splncs04.bst` from Springer, beside `main.tex`.
-- A ProVerif or AVISPA model — this venue family expects a formal tool, and a model
-  showing forward secrecy failing for the original and holding for the repaired version
-  would be the strongest single addition left.
+- A ProVerif or AVISPA model, if you can install one: `eval/symbolic.py` covers the
+  secrecy question completely, but a general verifier would also give injective agreement
+  over unbounded sessions, which the closure checker cannot.
 - An ROR proof sketch for the repaired protocol: which game hops change, and why the
   `lb` term improves.
 - Your own version of the paper's Table II with a corrected forward-secrecy row.
