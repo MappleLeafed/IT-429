@@ -103,6 +103,118 @@ def find_login_record(db, MS1_bytes, MS2_bytes, T1):
 
 
 # ---------------------------------------------------------
+# The repaired variant (R1 and R2)
+# ---------------------------------------------------------
+# Section V-6 of the paper claims perfect forward security, on the grounds that an
+# adversary holding every long-term secret still cannot compute SK because D1, D2 and
+# RID_i never cross the public channel. D1 and RID_i are themselves long-term values and
+# Section IV-B stores both in the clear here, so the argument does not hold, and Table V
+# shows why none could: login performs no point multiplication on either side.
+#
+# Two changes, both additive -- a request without a "P" field still takes the published
+# path, so both versions run against one server and can be compared directly:
+#
+#   R1  an ephemeral Diffie-Hellman value replaces the per-session nonce rather than
+#       being added to it. x4 becomes the user's ephemeral point R_u and x5 the server's
+#       R_s, and the shared secret Z enters SK. The server discards its ephemeral scalar
+#       before replying, so the values it keeps no longer determine the session key.
+#
+#   R2  MSG1 carries a one-time pseudonym the server resolves in a single lookup instead
+#       of unmasking MS1 against every registered record. It ratchets on each success,
+#       P^(k+1) = h(P^(k) || SK), and the server accepts the current and the next so a
+#       client whose MSG2 was lost can retry with the one it still holds.
+POINT_LEN = 33  # compressed SEC1 point on P-256
+PSEUDONYM_SEED = b"\x00"
+
+
+def initial_pseudonym(RID_i, D1):
+    """P^(0). Both sides derive it from the credentials registration already issues."""
+    return h(RID_i, D1, PSEUDONYM_SEED)
+
+
+def find_login_by_pseudonym(db, P_hex):
+    """
+    Resolves MSG1's pseudonym to one record, and returns (HID_i, record) or None.
+
+    The index is rebuilt from the JSON store on each call because that is how this demo
+    persists its state; a deployment would index the column. Either way the protocol
+    forces exactly one per-record check, which is what Table V counts and what
+    bench/scalability.py measures.
+    """
+    index = {}
+    for HID_i, rec in db.items():
+        for field in ("P_cur", "P_next"):
+            if rec.get(field):
+                index[rec[field]] = HID_i
+    HID_i = index.get(P_hex)
+    return (HID_i, db[HID_i]) if HID_i is not None else None
+
+
+def login_repaired(db, P_hex, MS1_bytes, MS2_bytes, T1):
+    """
+    The repaired login. Returns (response body, HTTP status).
+
+        MSG1' = {P, MS1, MS2, T1}   MS1 = (avt_i || R_u) XOR h(RID_i || D1 || T1)
+                                    MS2 = h(RID_i || D1 || avt_i || R_u || T1)
+        MSG2' = {MS3, MS4, T2}      MS3 = (D2 || R_s) XOR h(avt_i || D1 || T2)
+                                    D2  = h(avt_i || SID_j || R_s)
+                                    SK  = h(avt_i || R_u || D2 || R_s || SID_j || D1 || Z)
+                                    MS4 = h(D2 || R_s || D1 || SK || T2)
+    """
+    found = find_login_by_pseudonym(db, P_hex)
+    if found is None:
+        print("[SERVER] [ERROR] Unknown pseudonym.")
+        return {"error": "Authentication failed"}, 401
+    HID_i, rec = found
+    RID_i, D1 = bytes.fromhex(rec["RID_i"]), bytes.fromhex(rec["D1"])
+
+    body = mask(MS1_bytes, RID_i, D1, T1)
+    avt_len = int.from_bytes(body[:2], "big")
+    if 2 + avt_len + POINT_LEN != len(body):
+        return {"error": "Authentication failed"}, 401
+    try:
+        avt_i = body[2 : 2 + avt_len].decode("utf-8")
+    except UnicodeDecodeError:
+        return {"error": "Authentication failed"}, 401
+    R_u_bytes = body[2 + avt_len :]
+    if avt_i != rec["avt_i"] or not hmac.compare_digest(h(RID_i, D1, avt_i, R_u_bytes, T1), MS2_bytes):
+        print("[SERVER] [ERROR] MS2 verification failed.")
+        return {"error": "Authentication failed"}, 401
+
+    # The point has to be validated before it is used: an unchecked peer point is an
+    # invalid-curve attack on the very operation this repair adds.
+    try:
+        R_u = ECCurveSim.point_from_bytes(R_u_bytes)
+    except (ValueError, TypeError):
+        print("[SERVER] [ERROR] Ephemeral point is not on the curve.")
+        return {"error": "Invalid ephemeral point"}, 401
+
+    if is_replay(MS2_bytes.hex(), float(T1)):
+        return {"error": "Replayed request"}, 401
+
+    print("  [SERVER] [+] Ephemeral key agreement and session key...")
+    r_s = ECCurveSim.generate_private_key()
+    R_s = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(r_s))
+    Z = ECCurveSim.derive_shared_secret(r_s, R_u)
+    del r_s  # nothing that outlives this request may determine SK
+
+    T2 = str(time.time())
+    D2 = h(avt_i, SID_J, R_s)
+    MS3 = mask(D2 + R_s, avt_i, D1, T2)
+    SK = h(avt_i, R_u_bytes, D2, R_s, SID_J, D1, Z)
+    MS4 = h(D2, R_s, D1, SK, T2)
+
+    # Ratchet, keeping the pseudonym just used acceptable until the client proves it
+    # received MSG2 by presenting the next one.
+    rec["P_cur"], rec["P_next"] = P_hex, h(bytes.fromhex(P_hex), SK).hex()
+    db[HID_i] = rec
+    save_db(db)
+    save_session(avt_i, SK)
+    print(f"      Session Key (SK): {SK.hex()[:16]}... (forward secret)")
+    return {"MS3": MS3.hex(), "MS4": MS4.hex(), "T2": T2}, 200
+
+
+# ---------------------------------------------------------
 # Phase 1: Initialization (paper Section IV-A)
 # SS_j samples sk_SSj in Z_q and derives PK_SSj = sk_SSj * P.
 # The keypair is persisted so RID_i values stay valid across restarts.
@@ -194,7 +306,15 @@ def register():
             return jsonify({"error": "Identity already anchored on Blockchain"}), 409
 
         print("  [SERVER] [+] Storing credentials locally and uploading (HID_i, PK_i) to Blockchain...")
-        db[HID_i] = {"avt_i": avt_i, "RID_i": RID_i.hex(), "D1": D1.hex(), "FI_i": FI_i.hex(), "x3": x3.hex()}
+        db[HID_i] = {
+            "avt_i": avt_i,
+            "RID_i": RID_i.hex(),
+            "D1": D1.hex(),
+            "FI_i": FI_i.hex(),
+            "x3": x3.hex(),
+            # R2: the first pseudonym, which the client derives from (RID_i, D1) itself
+            "P_cur": initial_pseudonym(RID_i, D1).hex(),
+        }
         save_db(db)
         blockchain.upload(HID_i, PK_i_pem)
 
@@ -227,6 +347,13 @@ def login():
     if abs(time.time() - T1_val) > TS_WINDOW:
         print("[SERVER] [ERROR] Timestamp expired.")
         return jsonify({"error": "Timestamp expired"}), 401
+
+    # A request carrying a pseudonym takes the repaired path; one without it takes the
+    # published path below, so both versions are reachable on one server.
+    if isinstance(req.get("P"), str) and req["P"]:
+        print("  [SERVER] [+] Repaired login: resolving the one-time pseudonym...")
+        body, status = login_repaired(load_db(), req["P"], MS1_bytes, MS2_bytes, T1)
+        return jsonify(body), status
 
     print("  [SERVER] [+] Unmasking MS1 and verifying MS2 against registered records...")
     match = find_login_record(load_db(), MS1_bytes, MS2_bytes, T1)

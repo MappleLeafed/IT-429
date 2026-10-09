@@ -42,7 +42,12 @@ def test_public_params(live_server):
 def test_registration_stores_only_paper_values(make_user):
     user = make_user()
     rec = server.find_record_by_avatar(server.load_db(), user.avt)
-    assert set(rec) == {"avt_i", "RID_i", "D1", "FI_i", "x3"}  # Img_i itself is never stored
+    # the paper's five values -- Img_i itself is never stored -- plus R2's pseudonym,
+    # which the repair derives from two of them and so adds nothing a breach did not have
+    assert set(rec) == {"avt_i", "RID_i", "D1", "FI_i", "x3", "P_cur"}
+    assert (
+        rec["P_cur"] == server.initial_pseudonym(bytes.fromhex(rec["RID_i"]), bytes.fromhex(rec["D1"])).hex()
+    )
     local = client.load_client_db()[user.profile]
     assert not {"ID_i", "PW_i", "BIO_i", "sk_i"} & set(local)  # sk_i only as enc_sk_i
     # FI_i = h(Img_i || x3) over the avatar the server captured
