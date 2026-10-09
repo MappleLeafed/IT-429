@@ -118,17 +118,26 @@ length of the biometric key r_i". Length is not entropy, and `lb` is load-bearin
 device stores `HRID_i`, `HD1` and `UG_i`, so an adversary reading it off-line guesses
 `(PW_i, r_i)` and checks against `UG_i` at two hashes a candidate. The work is `2^lb |D|`.
 
-A face needs a fuzzy commitment over bits. For a code-offset sketch the standard entropy
-loss is `n − k`, so with `h` the per-bit min-entropy of the biometric bits:
+A face needs a fuzzy commitment over bits. For a code-offset sketch the standard bound
+(Dodis et al.) is `H̃∞(w|s) ≥ H∞(w) − (n−k)`.
 
-> **`lb ≤ n·h − (n − k)`**, and a positive-entropy key exists only if **`H₂(p) < h`**,
-> where `p` is the bit flip rate between captures. When it does, the ceiling is
-> `≈ n(h − H₂(p))` — linear in the bit budget `n`.
+**Mind the direction — I had this backwards at first.** That is a *guarantee*, not a
+ceiling. It is still the quantity a proof must use, because a security argument can only
+rest on entropy it can bound and Theorem 1's `lb` is exactly such a quantity. So what we
+bound is the **provable** `lb`, and the paper should say so in those words every time.
+The true ceiling is separate and is `k`, since the helper data confines `w` to a coset of
+size `2^k`. With `h` the per-bit min-entropy and `p` the bit flip rate:
 
-The configured BCH(63,16) discloses **47 of the 63 bits**. It therefore extracts nothing
-at all once the face bits carry under **h = 0.746** each — a property of the code alone,
-needing no measurement. Measured on the face pipeline, `h = 0.98`, the most favourable
-value available, and even then:
+> **`lb_provable = n·h − (n−k)`, and at most `k`**; positive only if **`H₂(p) < h`**; at
+> best about `n(h − H₂(p))` — linear in the bit budget `n`.
+
+What this does *not* claim: that a real face yields no usable key. It claims that a
+code-offset construction at these parameters cannot prove that it does.
+
+The configured BCH(63,16) pins down **n−k = 47 bits** of information about `w`, so its
+guarantee is vacuous once the face bits carry under **h = 0.746** each — a property of
+the code alone, needing no measurement. Measured on the face pipeline, `h = 0.98`, the
+most favourable value available, and even then:
 
 | | lb | off-line search, \|D\|=10⁶ | at 10⁹ h/s |
 |---|---|---|---|
@@ -146,6 +155,14 @@ Sensitivity to the one quantity a face corpus would fix:
 
 The conclusion gets *stronger* as `h` falls, so the synthetic measurement is the
 conservative direction — worth saying before a reviewer does.
+
+**Independent corroboration, and the positioning §2 needs.** Keller, Osadchy and
+Dunkelman attack fuzzy commitments over deep face embeddings empirically and unlock
+**96.3% of 300 accounts** at 0.1% FAR, then recover the template and reconstruct the
+face. They say outright that the min-entropy of biometric data cannot easily be
+determined, and so avoid the formal accounting. That is exactly the gap this finding
+fills — and their result means our provable figures are, if anything, generous. Cite them
+generously; it costs nothing and buys credibility.
 
 **Repair R3.** The lever is the bit budget `n`, not anything inside the protocol: the
 extractor's parameters have to be chosen jointly with the embedding. Going from 63 to 511

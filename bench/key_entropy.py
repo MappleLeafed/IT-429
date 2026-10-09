@@ -18,21 +18,33 @@ is 2^lb |D| and nothing else.
 A face modality has to be handled by a fuzzy commitment over bits -- two captures of one
 face differ in every dimension, so a byte-level code does not apply. Writing w for the n
 quantised bits, c = Enc(m) for a codeword of a random k-bit message and s = w xor c for
-the public helper data, the standard entropy-loss bound for a code-offset sketch
-(Dodis et al.) gives
+the public helper data, the standard bound for a code-offset sketch (Dodis et al.) is
 
-    lb  <=  H_inf(w) - (n - k)
+    H~_inf(w | s)  >=  H_inf(w) - (n - k)
 
-because the sketch discloses the n - k syndrome bits of w. Write h = H_inf(w)/n for the
+because s pins down the n - k syndrome bits of w. Note the direction: that is a
+guarantee, not a ceiling. It is nonetheless the quantity a proof has to use, since a
+security argument can only rest on entropy it can bound, and Theorem 1's lb is exactly
+such a quantity. So the *provable* value of lb for this construction is
+
+    lb_provable  =  H_inf(w) - (n - k),     and it cannot exceed k,
+
+the second because s confines w to a coset of size 2^k. Write h = H_inf(w)/n for the
 per-bit min-entropy of the biometric bits and p for the probability that a bit flips
-between enrolment and a later capture. The sketch bound needs a code rate R = k/n above
-1 - h, while correcting errors at rate p needs R below 1 - H2(p). So
+between enrolment and a later capture. A positive provable lb needs a code rate
+R = k/n above 1 - h, while correcting errors at rate p needs R below 1 - H2(p). So
 
-    a code-offset fuzzy extractor yields a positive-entropy key only if H2(p) < h,
+    a code-offset construction has a provable positive lb only if H2(p) < h,
 
-and when it does, the best it can yield is about n(h - H2(p)) bits. lb is therefore set by
-the modality's bit budget n, not by any choice inside the protocol -- and n = 63, the
+and when it does, the most it can prove is about n(h - H2(p)) bits. lb is therefore set
+by the modality's bit budget n, not by any choice inside the protocol -- and n = 63, the
 length this implementation inherited from its BCH code, is far too short.
+
+None of this says a real face yields no usable key; it says a code-offset construction at
+these parameters cannot prove that it does. Keller, Osadchy and Dunkelman come at the same
+gap from the other side and empirically unlock 96% of accounts in a fuzzy-commitment
+system over deep face embeddings, which suggests the provable figures below are, if
+anything, generous.
 
 This script enumerates the primitive binary BCH codes at each length from their cyclotomic
 cosets (checked against the galois decoder at n = 63), picks the best code for a target
@@ -129,10 +141,11 @@ def best_code(n, p, target_frr):
 
 def lb_of(code, per_bit_entropy):
     """
-    The two ceilings on the extracted key, in bits.
+    The provable key entropy, in bits, and the ceiling it cannot pass.
 
-      sketch  H_inf(w) - (n - k), the entropy the public helper data leaves
-      code    k, which caps any key derived from the codeword rather than from w
+      sketch  H_inf(w) - (n - k): what a code-offset sketch guarantees is left, and so
+              the largest lb a proof may assume
+      code    k: the true ceiling, since the helper data confines w to a coset of 2^k
     """
     n, k = code["n"], code["k"]
     sketch = n * per_bit_entropy - (n - k)
@@ -244,9 +257,9 @@ def main():
     print(f"Per-bit min-entropy of the {FACE_BITS} kept bits, over {args.faces} embeddings: h = {hbit:.3f}")
     print(f"  ({ent['distinct_patterns']} distinct patterns; {ent['caveat']})")
 
-    print(f"\nFeasibility: a code-offset extractor needs H2(p) < h = {hbit:.3f}")
+    print(f"\nFeasibility: a provable positive lb needs H2(p) < h = {hbit:.3f}")
     for p in FLIP_RATES:
-        ok = "feasible" if h2(p) < hbit else "INFEASIBLE at any code length"
+        ok = "provable" if h2(p) < hbit else "NOTHING PROVABLE at any code length"
         print(
             f"  p = {p:.2f}:  H2(p) = {h2(p):.3f}   {ok}"
             + (f", asymptotic yield {hbit - h2(p):.3f} bits per biometric bit" if h2(p) < hbit else "")

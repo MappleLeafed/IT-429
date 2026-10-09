@@ -140,9 +140,9 @@ def fig_key_entropy():
     )
     style(
         ax1,
-        "Key entropy against the bit budget",
+        "Provable key entropy vs. the bit budget",
         "code length n = number of biometric bits",
-        "lb (bits)",
+        "provable lb (bits)",
     )
     ax1.legend(loc="upper left", frameon=False, labelcolor=TEXT_2, fontsize=9)
 

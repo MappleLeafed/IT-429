@@ -10,7 +10,7 @@
 1 & Mutual authentication & upheld & the server refuses a flipped $MS_2$ and the client refuses a flipped $MS_4$, so each side authenticates the other \\
 2 & Anonymity and nontraceability & upheld & no field repeats across sessions; under the repaired MSG1 a retry after a lost MSG2 reuses its pseudonym, linking that pair of attempts to each other and to nothing else \\
 3 & Resistance to stolen smart device attacks & upheld, with a qualification & the stored values are indeed one-way; what they cost to guess is claim 4, and Theorem~1 puts that at $2^{lb}|D|$ \\
-4 & Resistance to offline password guessing & \textbf{does not hold} & Theorem~1 prices this at $2^{lb}|D|$, an accounting that does not include $ID_i$; a face modality at usable error tolerance gives $lb = 15$, so $2^{35}$, 1.1 minutes at $10^9$ hashes per second \\
+4 & Resistance to offline password guessing & \textbf{does not hold} & Theorem~1 prices this at $2^{lb}|D|$, an accounting that does not include $ID_i$; a face modality at usable error tolerance gives a provable $lb = 15$, so $2^{35}$, 1.1 minutes at $10^9$ hashes per second \\
 5 & Resistance to ephemeral secret leakage & upheld & the conclusion holds, though not quite for the reason given: $D_2$ follows from $x_5$ and $avt_i$ is public, and it is $D_1$ alone that stops the derivation \\
 6 & Perfect forward security & \textbf{does not hold} & the record Section~IV-B has $SS_j$ store, with a recorded transcript, yields the session key; the repaired login does not \\
 7 & Resistance to impersonation attacks & upheld & without $RID_i$ and $D_1$ no $MSG_1$ is accepted \\

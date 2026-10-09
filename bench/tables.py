@@ -209,10 +209,11 @@ def tbl_key_entropy():
     return write(
         "tbl_key_entropy.tex",
         table(
-            "Extractable key entropy $lb$ against the biometric bit budget. For each bit "
-            "error rate $p$ and code length $n$, the highest-rate primitive BCH code whose "
-            "false rejection rate stays under "
-            f"{d['target_frr']:g}.",
+            "Provable key entropy against the biometric bit budget. For each bit error "
+            "rate $p$ and code length $n$, the highest-rate primitive BCH code whose false "
+            f"rejection rate stays under {d['target_frr']:g}. The guarantee column is "
+            "$H_\\infty(w) - (n-k)$, what a code-offset sketch leaves bounded; $lb$ is that, "
+            "capped by $k$, since the helper data confines $w$ to a coset of $2^k$.",
             "tab:key-entropy",
             "rrrrrrrr",
             [
@@ -221,15 +222,15 @@ def tbl_key_entropy():
                 "$t$",
                 "$k$",
                 "FRR",
-                "$H_\\infty{-}(n{-}k)$",
-                "$lb$",
+                "guarantee",
+                "provable $lb$",
                 "$n(h{-}H_2(p))$",
             ],
             rows,
             note=(
-                f"$^{{*}}$ the configured code. A code-offset sketch discloses $n-k$ of the "
-                f"$n$ bits, so the configured BCH({conf['n']},\\,{conf['k']}) extracts nothing "
-                f"once the biometric bits carry under $h = {sens['h_zero']:.3f}$ bits each; "
+                f"$^{{*}}$ the configured code. A code-offset sketch pins down $n-k$ bits of "
+                f"information about $w$, so for BCH({conf['n']},\\,{conf['k']}) the guarantee is "
+                f"vacuous once the biometric bits carry under $h = {sens['h_zero']:.3f}$ bits each; "
                 f"$h = {d['per_bit_min_entropy']:.2f}$ here, measured on the face pipeline and "
                 f"the most favourable value available."
             ),

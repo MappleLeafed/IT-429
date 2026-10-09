@@ -95,9 +95,22 @@ Biometric key \and Protocol analysis.}
 %   comparison carries over to this paper's measurements without extra work.
 %
 %   Biometric key derivation: fuzzy extractors \cite{dodis2008fuzzy}, fuzzy commitment
-%   \cite{juels1999fuzzy}, reusability \cite{boyen2004reusable}. This block sets up
-%   Section 5: the literature gives the construction, and the gap is that protocol
-%   papers quote lb without instantiating it.
+%   \cite{juels1999fuzzy}, reusability \cite{boyen2004reusable}, and the line showing
+%   these underdeliver on real modalities -- \cite{ballard2008subtleties}, and
+%   \cite{keller2021fuzzycommitments}, who unlock 96% of accounts in a fuzzy-commitment
+%   system over deep face embeddings. Position this paper against that last one
+%   explicitly and generously: they attack empirically and say outright that the
+%   min-entropy of biometric data cannot easily be determined, so they avoid the formal
+%   accounting; Section 6 does that accounting and puts the result inside a protocol's
+%   own security bound. Their result is independent evidence that the provable figures
+%   there are, if anything, generous -- say so, it costs nothing and buys credibility.
+%
+%   The first-impression line this scheme belongs to: \cite{zhang2024antidisguise}
+%   introduced authenticating an avatar against the first meeting it took part in, and
+%   \cite{chen2026avatar} commits to the first rendered image instead. Worth noting for
+%   Section 8 that the earlier scheme's match is also an exact cryptographic check with
+%   no stated tolerance, so the gap there is one the line of work shares rather than one
+%   paper's oversight. That framing is both fairer and more useful.
 %
 %   Analysis of deployed authentication schemes: the Dolev--Yao model
 %   \cite{dolev1983security}, the ROR model, Zipf-distributed passwords
@@ -200,21 +213,37 @@ Biometric key \and Protocol analysis.}
 % 6.2 Length is not entropy. This is the finding, and it is about the bound rather than
 %     about any instantiation: the paper leaves the fuzzy extractor abstract, citing only
 %     the Gen/Rep interface of \cite{dodis2008fuzzy}. A face modality has to be handled by
-%     a fuzzy commitment over bits \cite{juels1999fuzzy}, and the standard entropy loss of
-%     a code-offset sketch is n - k. Writing h for the per-bit min-entropy of the n
-%     quantised biometric bits and p for the bit flip rate between captures:
+%     a fuzzy commitment over bits \cite{juels1999fuzzy}. The standard bound for a
+%     code-offset sketch \cite{dodis2008fuzzy} is
 %
-%         lb <= n h - (n - k),   feasible only if H_2(p) < h,   ceiling ~ n(h - H_2(p)).
+%         H~_inf(w | s)  >=  H_inf(w) - (n - k).
 %
-%     State these three as a short proposition. The first is \cite{dodis2008fuzzy}; the
-%     second and third follow from requiring the code rate to sit above 1 - h and below
-%     1 - H_2(p) at once. Note that lb is therefore set by the modality's bit budget n,
-%     which is outside the protocol entirely.
+%     BE CAREFUL WITH THE DIRECTION, because this is the section where the paper corrects
+%     someone else's rigour and a reviewer who knows this literature will read it closely.
+%     That inequality is a guarantee, not a ceiling. It is still the quantity a proof must
+%     use -- a security argument can only rest on entropy it can bound, and Theorem 1's lb
+%     is such a quantity -- so what Section 6 bounds is the PROVABLE lb, and it says so in
+%     those words every time. The true ceiling is separate and is k, since s confines w to
+%     a coset of size 2^k.
+%
+%     With h the per-bit min-entropy of the n quantised bits and p the bit flip rate:
+%
+%         lb_provable = n h - (n - k) and at most k;
+%         positive only if H_2(p) < h;   at best about n(h - H_2(p)).
+%
+%     State these as a short proposition. Note that lb is therefore set by the modality's
+%     bit budget n, which is outside the protocol entirely.
+%
+%     Say explicitly what is NOT being claimed: not that a real face yields no usable key,
+%     but that a code-offset construction at these parameters cannot prove that it does.
+%     \cite{keller2021fuzzycommitments} is the empirical counterpart and supports the
+%     same conclusion from the other direction.
 %
 % 6.3 What that gives for a face. Table~\ref{tab:key-entropy} and Fig.~\ref{fig:keyentropy}.
-%     The configured BCH(63,16) discloses 47 of 63 bits, so it extracts nothing once the
-%     face bits carry under h = 0.746 each -- a property of the code alone, needing no
-%     measurement, and the number to put in the abstract alongside lb = 15.
+%     The configured BCH(63,16) pins down n - k = 47 bits of information about w, so its
+%     guarantee is vacuous once the face bits carry under h = 0.746 each -- a property of
+%     the code alone, needing no measurement, and the number to put in the abstract
+%     alongside a provable lb of 15.
 %
 % 6.4 Meet the obvious objection before the reviewer makes it. h is the one quantity a
 %     face corpus would fix, and ours is measured on a synthetic population. Give the

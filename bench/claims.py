@@ -72,7 +72,7 @@ def build():
             "verdict": FAILS,
             "detail": f"Theorem~1 prices this at $2^{{lb}}|D|$, an accounting that does not "
             f"include $ID_i$; a face modality at usable error tolerance gives "
-            f"$lb = {lb:.0f}$, so $2^{{{guess['log2_space']:.0f}}}$, "
+            f"a provable $lb = {lb:.0f}$, so $2^{{{guess['log2_space']:.0f}}}$, "
             f"{guess['seconds'] / 60:.1f} minutes at $10^9$ hashes per second",
         },
         {
