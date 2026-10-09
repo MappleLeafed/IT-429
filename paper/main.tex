@@ -78,7 +78,10 @@ Biometric key \and Protocol analysis.}
 % P4  Contributions, as a list of four:
 %       - a complete, working implementation of all four phases, with a real camera
 %         biometric path, reproducing Tables IV--IX of \cite{chen2026avatar};
-%       - three findings, each against a stated claim and each with a number;
+%       - three findings, each against a stated claim and each with a number. Be careful
+%         how these are worded: what is new is the result about this scheme, not the
+%         technique used to get it. Every method here is standard, and the contribution
+%         is that nobody had instantiated the scheme and checked;
 %       - a hardened variant with all three repairs, costed in the original's own units
 %         and measured here, that stays the cheapest of the compared set;
 %       - an executed security battery: 18 attacks against the running system.
@@ -117,6 +120,23 @@ Biometric key \and Protocol analysis.}
 %   \cite{wang2017zipf}. Say that security proofs in this family are parameterised by
 %   quantities (|D|, lb) that are fixed only when the scheme is instantiated, which is
 %   the methodological point of this paper.
+%
+%   TWO ADJACENT LITERATURES THIS PAPER APPLIES RATHER THAN EXTENDS. Name both here, in
+%   their own short paragraph, and name them plainly -- a reviewer who knows either and
+%   does not see it cited will assume we do not know it, and that is a rejection.
+%
+%     Identifier-free authentication forces the server to search, and the remedy is an
+%     updating pseudonym with a desynchronisation window. RFID private authentication
+%     has worked on exactly this since the mid-2000s \cite{burmester2008constantlookup}.
+%     Section 5's finding is that this scheme's MSG1 has the same structure and its cost
+%     analysis does not account for it; R2 is the standard remedy, not a new one.
+%
+%     The entropy accounting of Section 6 is likewise standard. \cite{dodis2007survey}
+%     gives the code-offset loss as n-k and, for random bit errors, an entropy loss of
+%     nh(p) - o(n) -- which is the asymptotic form n(h - H_2(p)) that Section 6 uses.
+%     What Section 6 adds is the finite-length instantiation for a face modality, a
+%     measured h, and the consequence for one published scheme's security bound. Say
+%     exactly that, in those words.
 
 % =====================================================================
 \section{The Scheme Under Study}
@@ -251,10 +271,19 @@ Biometric key \and Protocol analysis.}
 %     State these as a short proposition. Note that lb is therefore set by the modality's
 %     bit budget n, which is outside the protocol entirely.
 %
-%     Say explicitly what is NOT being claimed: not that a real face yields no usable key,
-%     but that a code-offset construction at these parameters cannot prove that it does.
-%     \cite{keller2021fuzzycommitments} is the empirical counterpart and supports the
-%     same conclusion from the other direction.
+%     Say explicitly what is NOT being claimed, on two counts.
+%
+%     Not a new bound. \cite{dodis2007survey} already gives the code-offset loss as n-k
+%     and an entropy loss of nh(p) - o(n) for random errors, which is the asymptotic
+%     ceiling used above. What is new here is the finite-length instantiation -- at
+%     n = 63 the best BCH code reaches 15 bits where the asymptotic form promises 44, and
+%     that gap is exactly what the o(n) term hides -- together with a measured h for a
+%     face pipeline and the consequence for Theorem 1. Claim that and nothing wider.
+%
+%     Not a claim that faces are unusable. A real face may well yield a usable key; a
+%     code-offset construction at these parameters cannot prove that it does.
+%     \cite{keller2021fuzzycommitments} is the empirical counterpart and reaches the same
+%     place from the other direction.
 %
 % 6.3 What that gives for a face. Table~\ref{tab:key-entropy} and Fig.~\ref{fig:keyentropy}.
 %     The configured BCH(63,16) pins down n - k = 47 bits of information about w, so its

@@ -331,6 +331,31 @@ transcript, the published path yields the past session key and the repaired path
 
 ---
 
+# What is new here, and what is not
+
+Worth being exact about, because the paper has to claim the first and cite the second.
+
+| | new | precedent to cite |
+|---|---|---|
+| Forward secrecy fails (§4) | the result about this scheme | the reasoning is routine — no public-key operation, no forward secrecy |
+| Login cost is Θ(N) (§5) | the result, the measurement, the DoS figure | the problem and the updating-pseudonym remedy are old news in RFID private authentication — cite Burmester et al. |
+| Mask coverage (§4.6) | the bit accounting for this scheme | none needed |
+| lb is small (§6) | the finite-length instantiation, the measured h, the consequence for Theorem 1 | **the framework is Dodis–Reyzin–Smith's**: n−k loss, and nh(p)−o(n) for random errors. Our n(h−H₂(p)) *is* their asymptotic form |
+| The repaired variant (§7) | that it is built, measured, and keeps the efficiency lead | all three fixes are standard technique |
+| Tm is 200× off (§7.4) | **probably the most novel single observation** — no precedent found | — |
+| Coverage methodology (§8.1) | instantiating a scheme and checking every informal claim by running it | — |
+
+So: **no new cryptography. New results about one published scheme.** That is the
+"analysis and improvement" genre, which is standard at this tier — the base paper's own
+comparison set is largely made of such papers. Claim the results, credit the techniques,
+and the paper is honest and strong. Claim the techniques and a reviewer who knows either
+adjacent literature will reject it.
+
+The finite-length point in §6 is worth stating precisely because it is the real
+contribution there: at n = 63 the best BCH code reaches **15 bits where the asymptotic
+form promises 44**. That gap is exactly what the survey's o(n) term hides, and it is the
+difference between a bound that looks comfortable and one that does not.
+
 # Submission
 
 **ANTIC 2026** — deadline **15 October 2026**, IIIT Lucknow, 21–23 December, Springer CCIS
