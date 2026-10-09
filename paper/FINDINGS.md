@@ -298,6 +298,30 @@ No ProVerif: neither machine could reach a package index to install it. The clos
 checker is not a substitute for a general verifier, but for this question it is the right
 instrument and it runs.
 
+## Finding 6 — the interaction notification is a presence oracle
+
+`bench/attacks.py`, the probe row. **§4.7 in the paper, one paragraph, no float.**
+
+Section IV-D specifies no format for the notification that starts avatar-to-avatar
+authentication — *"U_i notifies the SS_j"* is the whole of it. So as published, any party
+can make the server distribute both parties' first-image commitments for any pair of
+avatars, and learn from whether that works which avatars are logged in. Avatar names are
+public; everyone in the scene reads them. That is a presence oracle over the whole user
+base, against Section V-2's anonymity and nontraceability.
+
+Building it taught the sharper half. Authenticating the notification with a tag under the
+session key closes the *trigger* — but the obvious check order (initiator's session, then
+tag) still leaks the same bit to a caller who has not authenticated:
+
+```
+avt_i = Live_Avatar      -> 401  Notification authentication failed
+avt_i = Dormant_Avatar   -> 401  Initiator has no active session
+```
+
+Verifying the tag first, against a throwaway key when there is no session, makes both
+replies identical. Only the order closes it, and no specification shows you that. This is
+the paper's method in miniature — cite it that way.
+
 ## Why two findings were cut down
 
 Measured at the CCIS text block, the eight tables took **6 pages** and the four figures

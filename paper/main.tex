@@ -205,6 +205,21 @@ Biometric key \and Protocol analysis.}
 %     in Section 7, and it costs one hash per side and nothing on the wire.
 %
 %     Do not give this a figure or a table. The two numbers carry it.
+%
+% 4.7 And one more thing the instantiation surfaced, in the avatar phase rather than
+%     login. Section IV-D specifies no format for the interaction notification -- "Ui
+%     notifies the SS_j" is the whole of it -- so as published any party can make the
+%     server distribute both parties' first-image commitments for any pair of avatars,
+%     and learn from whether that works which avatars are logged in. Avatar names are
+%     public: everyone in the scene reads them. That is a presence oracle over the whole
+%     user base, and it sits badly with the anonymity and nontraceability of Section V-2.
+%
+%     Say what building it taught, because this is the paper's method in miniature:
+%     authenticating the notification with a tag under the session key closes the
+%     trigger, but checking the initiator's session BEFORE the tag still leaks the same
+%     bit to a caller who has not authenticated. Only the order of the two checks closes
+%     the oracle, and that is not visible in a specification. Table~\ref{tab:attacks}'s
+%     probe row is the test; one paragraph, no float.
 
 % =====================================================================
 \section{Login Cost Against the Size of the User Base}

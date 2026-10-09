@@ -50,11 +50,14 @@ def build():
         {
             "n": 2,
             "title": "Anonymity and nontraceability",
-            "evidence": "bench/attacks.py: two MSG1 from one user",
-            "verdict": HOLDS if attack_row(attacks, "two MSG1", "published")["unlinkable"] else FAILS,
-            "detail": "no field repeats across sessions; under the repaired MSG1 a retry "
-            "after a lost MSG2 reuses its pseudonym, linking that pair of attempts "
-            "to each other and to nothing else",
+            "evidence": "bench/attacks.py: two MSG1 from one user, and the notification probe",
+            "verdict": QUALIFIED,
+            "detail": "login is unlinkable -- no field of MSG1 repeats across sessions. "
+            "The interaction notification of Section IV-D is another matter: it is "
+            'specified only as "Ui notifies the SS_j", so as published anyone can '
+            "trigger it for a named pair and learn from the outcome who is logged "
+            "in. Authenticating it, and checking that before the session lookup, "
+            "closes the oracle",
         },
         {
             "n": 3,

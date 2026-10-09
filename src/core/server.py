@@ -501,7 +501,17 @@ def interact_notify():
     """
     Phase 4, step 2: Ui notifies SS_j that it wants to interact with Uj.
     Receives: {avt_i, avt_j, T, tag} with tag = h(SK_Ui-SSj || "notify" || avt_i || avt_j || T).
-    (The tag is our addition: the paper leaves the notification unauthenticated.)
+
+    The tag is our addition. Section IV-D of the paper says only that "Ui notifies the
+    SS_j" and gives no message format for it, so as specified anyone can make the server
+    distribute both parties' commitments for any pair of avatars, and learn from whether
+    it succeeds which avatars are logged in. Avatar names are public, so that is a
+    presence oracle on every user in the scene, and it sits badly with the anonymity and
+    nontraceability of Section V-2.
+
+    Adding the tag is not by itself enough: checking the initiator's session before the
+    tag leaks the same bit to a caller that has not authenticated. The order below is
+    what closes it.
 
     SS_j distributes the registered first-image commitments, each encrypted
     under the recipient's login session key:
@@ -524,12 +534,18 @@ def interact_notify():
         return jsonify({"error": "Timestamp expired"}), 401
 
     sessions = load_sessions()
-    if avt_i not in sessions:
-        return jsonify({"error": "Initiator has no active session"}), 401
-    SK_i = bytes.fromhex(sessions[avt_i]["SK"])
-    if not hmac.compare_digest(h(SK_i, "notify", avt_i, avt_j, T), tag):
+
+    # Whether an avatar is logged in must not be observable to a caller that has not
+    # authenticated. Avatar names are public -- everyone in the scene can read them -- so
+    # a reply that distinguishes "no session" from "bad tag" is a presence oracle on any
+    # name. Check the tag first, against a throwaway key when there is no session, and
+    # give one answer for every unauthenticated outcome.
+    SK_i = bytes.fromhex(sessions[avt_i]["SK"]) if avt_i in sessions else generate_random_nonce(32)
+    if avt_i not in sessions or not hmac.compare_digest(h(SK_i, "notify", avt_i, avt_j, T), tag):
         print("[SERVER] [ERROR] Notification tag invalid.")
         return jsonify({"error": "Notification authentication failed"}), 401
+    # Past this point the caller holds a live session key, so it may be told why a
+    # request for a particular counterpart cannot be served.
     if avt_j not in sessions:
         return jsonify({"error": "Target avatar has no active session"}), 404
     SK_j = bytes.fromhex(sessions[avt_j]["SK"])

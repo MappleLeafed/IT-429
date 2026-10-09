@@ -469,6 +469,36 @@ def shared_battery(alice, bob):
         said_of(r),
     )
 
+    # Section IV-D specifies no format for the interaction notification -- "Ui notifies
+    # the SS_j" is all of it -- so as published anyone can trigger the release of both
+    # parties' commitments and learn, from whether it works, which avatars are logged in.
+    # Avatar names are public. The tag closes the trigger; the order of the checks behind
+    # it is what closes the presence oracle, and that only shows up once it is built.
+    probe = enrol("Dormant_Avatar", 303)  # registered, never logged in
+    replies = set()
+    for name in (alice["avt_i"], probe["avt_i"]):
+        r = post(
+            "/api/interact/notify",
+            {
+                "avt_i": name,
+                "avt_j": bob["avt_i"],
+                "T": str(time.time()),
+                "tag": secrets.token_bytes(32).hex(),
+            },
+        )
+        replies.add((r.status_code, said_of(r)))
+    indistinguishable = len(replies) == 1
+    record(
+        "both",
+        "login state is not observable",
+        "unauthenticated probe of two avatars",
+        "one logged in, one not",
+        "rejected",
+        401 if indistinguishable else 200,
+        "same reply either way" if indistinguishable else "REPLIES DIFFER: presence oracle",
+        {"distinct_replies": len(replies)},
+    )
+
     rec = next(v for v in server_mod.load_db().values() if v["avt_i"] == alice["avt_i"])
     x3, FI = bytes.fromhex(rec["x3"]), bytes.fromhex(rec["FI_i"])
     genuine = capture_appearance(alice["config"])
