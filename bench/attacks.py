@@ -357,20 +357,36 @@ def main():
         {"unlinkable": unlinkable},
     )
 
-    # no ephemeral key agreement: D1 plus a recorded transcript gives the past session key
-    recovered = mask(bytes.fromhex(a_req["MS1"]), alice["RID_i"], alice["D1"], a_req["T1"])
-    x4_rec = recovered[2 + len("Alice_Avatar") :]
-    SK_rec = h("Alice_Avatar", x4_rec, D2_a, x5_a, SID_J, alice["D1"])
+    # Perfect forward security (paper Section V-6). The adversary is given only what a
+    # breach of the scenario server's database yields -- the record Section IV-B says
+    # SS_j stores -- plus traffic recorded earlier off the public channel.
+    stored = next(r for r in server_mod.load_db().values() if r["avt_i"] == "Alice_Avatar")
+    RID_i, D1 = bytes.fromhex(stored["RID_i"]), bytes.fromhex(stored["D1"])
+
+    # 1. unmask MSG1 -> avt_i and the user's nonce x4
+    body1 = mask(bytes.fromhex(a_req["MS1"]), RID_i, D1, a_req["T1"])
+    avt_len = int.from_bytes(body1[:2], "big")
+    avt_rec = body1[2 : 2 + avt_len].decode("utf-8")
+    x4_rec = body1[2 + avt_len :]
+    # 2. unmask MSG2 -> the server's D2 and nonce x5
+    body2 = mask(bytes.fromhex(a_resp["MS3"]), avt_rec, D1, a_resp["T2"])
+    D2_rec, x5_rec = body2[:32], body2[32:]
+    # 3. the session key, and the transcript's own MS4 as an independent check
+    SK_rec = h(avt_rec, x4_rec, D2_rec, x5_rec, SID_J, D1)
+    confirmed = h(D2_rec, x5_rec, D1, SK_rec, a_resp["T2"]).hex() == a_resp["MS4"]
     record(
-        "session key secrecy after device compromise",
-        "replay the transcript holding D1",
-        "recorded MSG1/MSG2 + D1 from the device",
+        "perfect forward security (Section V-6)",
+        "server record + recorded transcript",
+        "{avt_i, RID_i, D1, FI_i, x3} as SS_j stores it",
         "accepted",
-        200 if SK_rec == SK_a else 401,
+        200 if (SK_rec == SK_a and confirmed) else 401,
         "past session key recovered" if SK_rec == SK_a else "not recoverable",
         {
             "recovered_past_session_key": SK_rec == SK_a,
-            "note": "login has no ephemeral key agreement, so this is inherent to the construction",
+            "verified_against_transcript_MS4": confirmed,
+            "long_term_values_used": ["RID_i", "D1"],
+            "note": "login performs no EC point multiplication (Table V: 8Th + Tf / 6Th), "
+            "so no session-specific secret survives compromise of the long-term values",
         },
     )
 
