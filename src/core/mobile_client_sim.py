@@ -217,6 +217,9 @@ def run_register(args):
         "avatar": avatar.to_dict(),
         # Which fuzzy extractor sigma_i belongs to: "camera" (real face) or "sim"
         "bio_mode": bio_mode,
+        # The repaired login's first pseudonym, derived from what the server just issued.
+        # It is not new secret material: anyone holding (RID_i, D1) can recompute it.
+        "P": h(RID_i, D1, b"\x00").hex(),
     }
     if bio_mode == "sim":
         # Simulation-only: the seed lets login re-generate the same "face" with noise
@@ -309,21 +312,29 @@ def run_login(args):
     print("      [OK] UG_i matches -- credentials verified locally.")
     sk_i = unlock_private_key(user, ID_i, PW_i, r_i)
 
-    print("  [+] Generating random nonce (x4) and constructing Login Payload (MS1, MS2, T1)...")
-    x4 = generate_random_nonce()
+    repaired = bool(getattr(args, "repaired", False)) and user.get("P")
+    if repaired:
+        print("  [+] Repaired login: ephemeral key r_u, point R_u, and the one-time pseudonym...")
+        r_u = ECCurveSim.generate_private_key()
+        carried = ECCurveSim.point_to_bytes(ECCurveSim.derive_public_key(r_u))
+    else:
+        print("  [+] Generating random nonce (x4) and constructing Login Payload (MS1, MS2, T1)...")
+        r_u, carried = None, generate_random_nonce()
     T1 = str(time.time())
 
-    # MS1 & MS2 (per paper Section IV-C)
+    # MS1 & MS2 (per paper Section IV-C; the repaired login carries R_u where x4 was)
     # Use length-prefix to encode avt_i so server can recover exact boundary
     avt_bytes = user["avt_i"].encode("utf-8")
-    avt_and_x4 = len(avt_bytes).to_bytes(2, "big") + avt_bytes + x4
+    avt_and_x4 = len(avt_bytes).to_bytes(2, "big") + avt_bytes + carried
     MS1 = mask(avt_and_x4, RID_i, D1, T1)
-    MS2 = h(RID_i, D1, user["avt_i"], x4, T1)
+    MS2 = h(RID_i, D1, user["avt_i"], carried, T1)
 
     comp_time_1 = time.time() - start_comp
 
     # MSG1 = {MS1, MS2, T1}: no identifier is sent, so logins are unlinkable
     payload = {"MS1": MS1.hex(), "MS2": MS2.hex(), "T1": T1}
+    if repaired:
+        payload["P"] = user["P"]
 
     print("[*] Sending Login Request to Server...")
     start_net = time.time()
@@ -351,21 +362,35 @@ def run_login(args):
     print("  [+] Recovering (D2 || x5) by XOR unmasking MS3...")
     D2_x5 = mask(bytes.fromhex(MS3_hex), user["avt_i"], D1, T2)
 
-    # D2 is 32 bytes (SHA-256 output), x5 is NONCE_LEN bytes
+    # D2 is 32 bytes (SHA-256 output); x5 is NONCE_LEN bytes, or a 33-byte point when
+    # the repaired login replaced it with the server's ephemeral R_s.
     D2 = D2_x5[:32]
-    x5 = D2_x5[32 : 32 + NONCE_LEN]
+    second = D2_x5[32:] if repaired else D2_x5[32 : 32 + NONCE_LEN]
 
-    # Compute session key: SK = h(avt_i || x4 || D2 || x5 || SID_j || D1)
+    # SK = h(avt_i || x4 || D2 || x5 || SID_j || D1), with the Diffie-Hellman shared
+    # secret Z appended when the repaired login is in use.
     print("  [+] Deriving Mutual Session Key (SK) locally...")
-    SK_bytes = h(user["avt_i"], x4, D2, x5, SID_j, D1)
+    if repaired:
+        Z = ECCurveSim.derive_shared_secret(r_u, ECCurveSim.point_from_bytes(second))
+        SK_bytes = h(user["avt_i"], carried, D2, second, SID_j, D1, Z)
+        del r_u  # the client discards its ephemeral scalar too
+    else:
+        SK_bytes = h(user["avt_i"], carried, D2, second, SID_j, D1)
 
     # Verify MS4: MS4' = h(D2 || x5 || D1 || SK || T2)  =? MS4
     print("  [+] Verifying Server's Response Hash (MS4)...")
-    MS4_calc = h(D2, x5, D1, SK_bytes, T2)
+    MS4_calc = h(D2, second, D1, SK_bytes, T2)
     if not hmac.compare_digest(MS4_calc, bytes.fromhex(MS4_hex)):
         print("[ERROR] MS4 verification failed! Server response is invalid.")
         return False
     print("      [OK] MS4 matches -- Server authenticated successfully.")
+
+    if repaired:
+        # Only now, with the server authenticated, does the pseudonym advance.
+        with storage.lock:
+            db = load_client_db()
+            db[args.user]["P"] = h(bytes.fromhex(payload["P"]), SK_bytes).hex()
+            save_client_db(db)
 
     SK = SK_bytes.hex()
 
@@ -648,6 +673,12 @@ def parse_args(argv):
         "--camera",
         action="store_true",
         help="use the webcam for the face (real biometrics) instead of --bio-seed",
+    )
+    parser.add_argument(
+        "--repaired",
+        action="store_true",
+        help="login with the repaired MSG1: a one-time pseudonym and an ephemeral "
+        "Diffie-Hellman value in place of the nonce x4 (see server.login_repaired)",
     )
     parser.add_argument("--peer", help="interact: avatar to authenticate with (initiator)")
     parser.add_argument("--listen", action="store_true", help="interact: wait for a request (responder)")

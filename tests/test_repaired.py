@@ -201,3 +201,23 @@ def test_tampered_ms2_is_rejected_on_the_repaired_path(make_user):
         server.load_db(), req["P"], bytes.fromhex(req["MS1"]), bytes(ms2), req["T1"]
     )
     assert status == 401 and body["error"] == "Authentication failed"
+
+
+def test_client_cli_logs_in_over_the_repaired_path(make_user):
+    """The demo client's --repaired flag, end to end against the live server."""
+    import mobile_client_sim as mclient
+
+    user = make_user()
+    before = mclient.load_client_db()[user.profile]["P"]
+    assert before == record_of(user)["P_cur"], "client and server start on the same pseudonym"
+
+    session = mclient.run_login(mclient.parse_args(["login", user.server, *user.creds(), "--repaired"]))
+    assert session and session["SK"]
+    assert server.load_sessions()[user.avt]["SK"] == session["SK"].hex()
+
+    after = mclient.load_client_db()[user.profile]["P"]
+    assert after == h(bytes.fromhex(before), session["SK"]).hex() != before
+    assert record_of(user)["P_next"] == after, "both sides ratcheted to the same value"
+
+    # and the next login uses the ratcheted pseudonym without any special handling
+    assert mclient.run_login(mclient.parse_args(["login", user.server, *user.creds(), "--repaired"]))
