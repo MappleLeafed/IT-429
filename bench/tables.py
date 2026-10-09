@@ -316,6 +316,45 @@ def tbl_commitment():
     )
 
 
+def tbl_symbolic():
+    d = load_json("symbolic.json")
+    by = {(r["protocol"], r["adversary"]): r for r in d["results"]}
+    names = []
+    for r in d["results"]:
+        if r["adversary"] not in names:
+            names.append(r["adversary"])
+    rows = []
+    for name in names:
+        pub, rep = by[("published", name)], by[("repaired", name)]
+        rows.append(
+            [
+                esc(name),
+                "\\textbf{recovered}" if pub["session_key_recoverable"] else "secret",
+                "\\textbf{recovered}" if rep["session_key_recoverable"] else "secret",
+                "yes" if pub["can_forge_msg1"] else "no",
+                "yes" if rep["can_forge_msg1"] else "no",
+            ]
+        )
+    return write(
+        "tbl_symbolic.tex",
+        table(
+            "Symbolic analysis of one recorded login: what a Dolev--Yao adversary can "
+            "derive, by adversary class and protocol version.",
+            "tab:symbolic",
+            "p{4.6cm}llll",
+            ["Adversary holds", "SK pub.", "SK rep.", "forge pub.", "forge rep."],
+            rows,
+            note=(
+                f"{d['controls_passed']} controls on the deduction rules pass, and the last "
+                "row is a control on the analysis itself: an adversary holding both the "
+                "long-term values and the session randomness must break either protocol. "
+                "Forging MSG1 needs the user's long-term credentials under both versions, "
+                "as it does under any such scheme; the secrecy columns are the finding."
+            ),
+        ),
+    )
+
+
 def copy_figures():
     os.makedirs(FIGURE_DIR, exist_ok=True)
     copied = []
@@ -338,6 +377,7 @@ def main():
         tbl_commitment(),
         tbl_masking(),
         tbl_attacks(),
+        tbl_symbolic(),
     ):
         print(f"Wrote {os.path.relpath(path)}")
     for name in copy_figures():

@@ -221,3 +221,29 @@ def test_client_cli_logs_in_over_the_repaired_path(make_user):
 
     # and the next login uses the ratcheted pseudonym without any special handling
     assert mclient.run_login(mclient.parse_args(["login", user.server, *user.creds(), "--repaired"]))
+
+
+def test_symbolic_analysis_agrees_with_the_executed_attack():
+    """
+    eval/symbolic.py and bench/attacks.py answer the same question by different means --
+    a deduction closure and a running server. They have to agree, or one of them is wrong.
+    """
+    import os
+    import sys
+
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "eval"))
+    import symbolic
+
+    assert symbolic.self_test() == 10
+    rows = {(r["protocol"], r["adversary"][:2]): r for r in symbolic.analyse()}
+
+    # the row the repair exists for
+    assert rows[("published", "A3")]["session_key_recoverable"] is True
+    assert rows[("repaired", "A3")]["session_key_recoverable"] is False
+    # and the claims that survive untouched in both
+    for proto in ("published", "repaired"):
+        assert rows[(proto, "A1")]["session_key_recoverable"] is False
+        assert rows[(proto, "A2")]["session_key_recoverable"] is False
+        assert rows[(proto, "A1")]["can_forge_msg1"] is False
+        # the control has to break everything, or secrecy above is vacuous
+        assert rows[(proto, "A6")]["session_key_recoverable"] is True
