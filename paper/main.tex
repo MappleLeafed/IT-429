@@ -319,10 +319,27 @@ Biometric key \and Protocol analysis.}
 %     replaces the long-term one in the forward-secrecy case, and how the lb term moves
 %     under Section 6's analysis. Say explicitly what is not reproved.
 %
-% 8.3 Cost. Table~\ref{tab:repaired}. The headline: repaired, the scheme is still 25%
-%     cheaper in computation than the next cheapest of the compared set, and moves from
-%     first to fourth of six in communication. This is a positive result about the
-%     original design and should be stated as one.
+% 8.3 Cost, derived. Table~\ref{tab:repaired}. Repaired, the scheme is still 25% cheaper
+%     in computation than the next cheapest of the compared set, and moves from first to
+%     fourth of six in communication. This is a positive result about the original design
+%     and should be stated as one.
+%
+% 8.4 Cost, measured -- and this is the stronger number. Both paths timed in one process:
+%     the repair costs 0.26 ms a login here against 55 ms projected from Table IV, a
+%     factor of 213. The whole gap is one primitive: Table IV puts a point multiplication
+%     at 15.6 ms on the user device and 12.1 ms on the server, where a standard library
+%     does it in 0.059 ms -- slower even than a textbook double-and-add in Python at
+%     6.05 ms. Put this carefully. The claim is not that the published measurements are
+%     wrong; it is that the trade-off they imply is sensitive to the elliptic-curve
+%     implementation, and that with a current library the property the scheme gives up
+%     can be bought back for a quarter of a millisecond.
+%
+% 8.5 What the repair itself introduces, said before a reviewer says it: a peer point has
+%     to be validated or R1 is an invalid-curve attack of its own (the implementation
+%     does, and Table~\ref{tab:attacks} tests it with an off-curve R_u); a client whose
+%     MSG2 was lost reuses its pseudonym, linking that retry to the attempt before it and
+%     to nothing else; and concurrent logins by one user re-base the ratchet on whichever
+%     finishes last.
 
 \input{tables/tbl_repaired}
 
