@@ -176,7 +176,10 @@ real decoder. No login operation, no login traffic, 16 bytes of helper data at r
 
 ## Finding 4 — 64 bits of MS1 and 160 bits of MS3 travel unmasked
 
-`bench/masking.py` → `tbl_masking`, `fig10`
+`bench/masking.py`. **In the paper this is §4.6, a subsection of forward secrecy, with no
+table and no figure** — the two numbers carry it, and the float space is needed elsewhere.
+`fig10` and the mask-coverage data are still produced into `bench/results/` if you want
+them.
 
 In the paper's own size model `MS1` carries 320 bits under a 256-bit digest and `MS3`
 carries 416; Table VI costs both payloads in full, so the tails are sent. Recovered from
@@ -188,7 +191,12 @@ lost is margin — 96 bits of session randomness where the construction intends 
 
 ## Finding 5 — the commitment's tolerance is one parameter serving two opposite needs
 
-`bench/avatar_commitment.py` → `tbl_commitment`, `fig9`
+`bench/avatar_commitment.py`. **Cut from the paper as a section; it survives as one
+paragraph of §9.2, named rather than treated.** It is the weakest of the five — the
+quantiser is our model rather than the paper's — and the predecessor scheme
+(Zhang et al.) has the same exact-match structure, so it is a gap the line of work shares
+and deserves its own treatment rather than a cramped section here. The experiment,
+`fig9` and the data all stay in the repo.
 
 `FI_i = h(Img_i ‖ x3)` is a hash, so the check is exact-match on `Img_i` — and the paper
 specifies `Img_i` only as "the avatar's rendered visual appearance". Whatever map produces
@@ -290,11 +298,25 @@ No ProVerif: neither machine could reach a package index to install it. The clos
 checker is not a substitute for a general verifier, but for this question it is the right
 instrument and it runs.
 
+## Why two findings were cut down
+
+Measured at the CCIS text block, the eight tables took **6 pages** and the four figures
+**1.4** — 8.7 pages of a 15-page limit before a word of prose, against nine sections that
+need roughly 3600 words. After demoting Finding 4 to a subsection, moving Finding 5 to a
+paragraph of the discussion, and compressing the attack table to the rows that actually
+differ: **six tables at 4 pages, two figures at 0.7**, so 6.0 pages of furniture and about
+9 pages for prose. That is the difference between a paper you can write and one you
+cannot.
+
+`paper/check_tables.tex` reproduces the measurement. Run it after any change.
+
 ## Security battery
 
-30 tests against the unmodified application: every login attack run twice, once against
+32 tests against the unmodified application: every login attack run twice, once against
 the published MSG1 and once against the repaired one, on the same server, plus six that
-do not depend on the login shape.
+do not depend on the login shape. `tbl_attacks` shows only the three rows where the two
+versions differ, with the other 17 summarised — the coverage argument is `tbl_claims`'s
+job, and listing all twenty here cost a full page to say "identical" seventeen times.
 
 Rejected under both: replay, expired and future timestamps, fabricated MSG1, MSG1 built
 from a known `avt_i`, single-bit tampering of MS1 and of MS2, altered T1, duplicate avatar

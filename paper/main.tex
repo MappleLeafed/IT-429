@@ -108,9 +108,9 @@ Biometric key \and Protocol analysis.}
 %   The first-impression line this scheme belongs to: \cite{zhang2024antidisguise}
 %   introduced authenticating an avatar against the first meeting it took part in, and
 %   \cite{chen2026avatar} commits to the first rendered image instead. Worth noting for
-%   Section 8 that the earlier scheme's match is also an exact cryptographic check with
-%   no stated tolerance, so the gap there is one the line of work shares rather than one
-%   paper's oversight. That framing is both fairer and more useful.
+%   the discussion that the earlier scheme's match is also an exact cryptographic check
+%   with no stated tolerance -- the tolerance of a first-image check is a gap the line
+%   of work shares, and this paper notes it in Section 9 rather than treating it.
 %
 %   Analysis of deployed authentication schemes: the Dolev--Yao model
 %   \cite{dolev1983security}, the ROR model, Zipf-distributed passwords
@@ -168,6 +168,23 @@ Biometric key \and Protocol analysis.}
 %
 % 4.5 What it costs to repair -- forward to Section 7. Keep the tone here flat and
 %     factual: state the finding once, do not argue it twice.
+
+%
+% 4.6 What else the transcript gives away. A short subsection, not a section of its own.
+%     Under the paper's own size model (Section VI-C: a digest is 256 bits, an identity or
+%     a random value 160) MS1 carries a 320-bit payload under a single 256-bit digest and
+%     MS3 carries 416, and Table VI costs both payloads in full -- so 64 bits of MS1 and
+%     160 of MS3 are sent with no mask over them. That discloses the whole of x_5, hence
+%     D2 = h(avt_i || SID_j || x_5), hence the server's entire contribution to SK, and the
+%     low 64 bits of x_4. Three sentences and the two numbers; bench/masking.py recovers
+%     both tails from the message bytes with no key material, which is worth one clause.
+%
+%     Be exact about what this does not break. D1 is a 256-bit value that never travels
+%     unmasked, so SK stands. What is lost is margin against the adversary of Section 4:
+%     96 bits of session randomness where the construction intends 160. The repair is R3
+%     in Section 7, and it costs one hash per side and nothing on the wire.
+%
+%     Do not give this a figure or a table. The two numbers carry it.
 
 % =====================================================================
 \section{Login Cost Against the Size of the User Base}
@@ -267,67 +284,11 @@ Biometric key \and Protocol analysis.}
 \input{tables/tbl_key_entropy}
 
 % =====================================================================
-\section{Mask Coverage of the Login Messages}
-%
-% 6.1 The arithmetic, in the original's own size model (Section VI-C: a digest is 256
-%     bits, an identity or random value 160): MS1 carries 320 bits and MS3 carries 416,
-%     each under one 256-bit digest, and Table VI costs both payloads in full.
-%     Table~\ref{tab:masking} and Fig.~\ref{fig:masking}.
-%
-% 6.2 What that discloses: the whole of x_5, hence D2 = h(avt_i||SID_j||x_5) and so the
-%     server's entire contribution to SK; and the low 64 bits of x_4. Be exact about what
-%     it does not break -- D1 is a 256-bit value that never travels unmasked, so SK
-%     stands. Frame the loss as margin against the adversary the original itself admits,
-%     one holding the device's stored data: 96 bits of session randomness where the
-%     construction intends 160.
-%
-% 6.3 The fix: counter-mode expansion h(0||.)||h(1||.)||... to the payload length.
-%     One extra hash on each message, nothing on the wire. Give both costs.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\textwidth]{fig10_masking.png}
-\caption{CAPTION.}
-\label{fig:masking}
-\end{figure}
-
-\input{tables/tbl_masking}
-
-% =====================================================================
-\section{Tolerance of the First-Image Commitment}
-%
-% 7.1 FI_i = h(Img_i || x_3) is a hash, so the avatar-authentication check admits no
-%     tolerance at all: Img_i must be reproduced byte for byte. Whether that is strong
-%     or brittle is decided by the appearance quantiser, which the original does not
-%     discuss.
-%
-% 7.2 One parameter, two rates in opposite directions: an adversary reconstructing
-%     within one quantisation step passes, and a legitimate re-render landing one step
-%     away fails permanently, because FI_i was fixed at registration.
-%     Table~\ref{tab:commitment} and Fig.~\ref{fig:commitment}. State the adversary
-%     model: discrete features exact, relative error on the continuous ones.
-%
-% 7.3 The measured conclusion: no resolution in the sweep both rejects an adversary at
-%     1e-4 and accepts a re-render at 1e-3. Propose giving the appearance the
-%     error-tolerant encoding the scheme already gives the biometric, which separates
-%     the two rates, and be honest that this one is proposed and analysed rather than
-%     implemented and measured end to end.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\textwidth]{fig9_commitment.png}
-\caption{CAPTION.}
-\label{fig:commitment}
-\end{figure}
-
-\input{tables/tbl_commitment}
-
-% =====================================================================
 \section{A Repaired Variant}
 % The contribution section. Everything before it motivates; this one delivers, and it is
 % where a reader who skims should land.
 %
-% 8.1 The three repairs, one short subsection each, as deltas on the original rather than
+% 7.1 The three repairs, one short subsection each, as deltas on the original rather than
 %     as a new protocol:
 %       R1 forward secrecy. An ephemeral Diffie--Hellman value replaces the per-session
 %          nonce rather than being added to it: x_4 becomes the user's ephemeral point and
@@ -343,17 +304,37 @@ Biometric key \and Protocol analysis.}
 %     Plus the registration-side change to the key derivation from Section 6, which costs
 %     no login operation and no login traffic.
 %
-% 8.2 Security argument. A sketch, not a full proof, but it must exist or a reviewer in
-%     this area will ask: which games of Theorem 1 change, why the Diffie--Hellman term
-%     replaces the long-term one in the forward-secrecy case, and how the lb term moves
-%     under Section 6's analysis. Say explicitly what is not reproved.
+% 7.2 Security argument. ONE PARAGRAPH, not a section -- a reviewer in this area will
+%     look for it, and a full re-proof is more space than the paper has. Walk Theorem 1's
+%     games and say which move:
 %
-% 8.3 Cost, derived. Table~\ref{tab:repaired}. Repaired, the scheme is still 25% cheaper
+%       GM0, GM1  unchanged. The first is the coin flip; the second adds the Hash and
+%                 Send oracles, and the repaired MSG1 carries the same field count with
+%                 R_u where x_4 was, so the collision terms q_h^2/2|H| and q_s/2|H| are
+%                 untouched.
+%       GM2       unchanged. The off-line guessing term q_s / (2^{lb-1}|D|) comes from
+%                 the device's stored values, which R1 and R2 do not touch. What Section
+%                 6 changes is the value of lb inside it, not the shape of the term; say
+%                 that the improvement there is a parameter choice, not a new game.
+%       GM3       this is the one that moves. Where the published proof reduces SK's
+%                 indistinguishability to the adversary not holding D1, the repaired SK
+%                 takes Z = r_u R_s = r_s R_u as a further input, so the reduction goes
+%                 to the computational Diffie--Hellman assumption on the curve and the
+%                 term becomes Adv^{CDH}. That is also why the forward-secrecy rows of
+%                 Table~\ref{tab:symbolic} move: with no ephemeral scalar surviving the
+%                 exchange, the long-term values no longer determine SK.
+%
+%     Then say plainly what is NOT reproved: this is a sketch of which hops change, the
+%     bound is not restated in full, and the symbolic analysis of Section 8 is what the
+%     paper offers in its place. Reviewers accept that far more readily than a proof that
+%     looks complete and is not.
+%
+% 7.3 Cost, derived. Table~\ref{tab:repaired}. Repaired, the scheme is still 25% cheaper
 %     in computation than the next cheapest of the compared set, and moves from first to
 %     fourth of six in communication. This is a positive result about the original design
 %     and should be stated as one.
 %
-% 8.4 Cost, measured -- and this is the stronger number. Both paths timed in one process:
+% 7.4 Cost, measured -- and this is the stronger number. Both paths timed in one process:
 %     the repair costs 0.26 ms a login here against 55 ms projected from Table IV, a
 %     factor of 213. The whole gap is one primitive: Table IV puts a point multiplication
 %     at 15.6 ms on the user device and 12.1 ms on the server, where a standard library
@@ -363,7 +344,7 @@ Biometric key \and Protocol analysis.}
 %     implementation, and that with a current library the property the scheme gives up
 %     can be bought back for a quarter of a millisecond.
 %
-% 8.5 What the repair itself introduces, said before a reviewer says it: a peer point has
+% 7.5 What the repair itself introduces, said before a reviewer says it: a peer point has
 %     to be validated or R1 is an invalid-curve attack of its own (the implementation
 %     does, and Table~\ref{tab:attacks} tests it with an off-curve R_u); a client whose
 %     MSG2 was lost reuses its pseudonym, linking that retry to the attempt before it and
@@ -377,7 +358,7 @@ Biometric key \and Protocol analysis.}
 % Three artefacts, in this order, because the order is the argument: coverage first, then
 % what a running system does, then what a symbolic adversary can derive.
 %
-% 9.1 Coverage. Table~\ref{tab:claims}: every one of Section V-B's eleven claims against
+% 8.1 Coverage. Table~\ref{tab:claims}: every one of Section V-B's eleven claims against
 %     the run that tested it. Nine are upheld. Lead with that number -- an analysis that
 %     checked everything and found two problems reads very differently from one that
 %     found two problems, and a reviewer deciding whether this is fair work will decide
@@ -385,7 +366,7 @@ Biometric key \and Protocol analysis.}
 %     D2 follows from x_5 and avt_i is public and it is D1 alone that stops the
 %     derivation.
 %
-% 9.2 Executed. Table~\ref{tab:attacks}, every login attack run twice against the same
+% 8.2 Executed. Table~\ref{tab:attacks}, every login attack run twice against the same
 %     server. Two paragraphs:
 %
 %   What held: replay, stale and future timestamps, fabricated and tampered MSG1,
@@ -400,12 +381,12 @@ Biometric key \and Protocol analysis.}
 %   published path yields the past session key and the repaired path does not. That
 %   contrast is the single most persuasive thing in the paper.
 %
-% 9.3 Symbolic. Table~\ref{tab:symbolic}. Say what the instrument is and why it fits:
+% 8.3 Symbolic. Table~\ref{tab:symbolic}. Say what the instrument is and why it fits:
 %     forward secrecy for one recorded session is a closure question over finitely many
 %     terms, so the closure is computed rather than approximated, and the rules are
 %     complete for the algebra. Then the three things a reviewer will test you on, before
 %     they do: the mask is modelled as covering its whole payload, which is more than the
-%     real one does (Section 6) and so favours the published protocol, which still falls;
+%     real one does (Section 4.6) and so favours the published protocol, which still falls;
 %     XOR is modelled with self-inversion only, which loses nothing here because the two
 %     masks of a session are keyed differently and both take a timestamp; and A6 is a
 %     control -- an adversary holding the long-term values and the session randomness
@@ -427,12 +408,26 @@ Biometric key \and Protocol analysis.}
 %     survives all three repairs and remains the cheapest of the compared set. Then one
 %     short paragraph per finding: what was claimed, what the instantiation showed, what
 %     the repair costs.
-% 9.2 Threats to validity, stated by you rather than by a reviewer. The per-bit entropy
+% 9.2 One gap this paper names but does not treat. FI_i = h(Img_i || x_3) is a hash, so
+%     the avatar-authentication check admits no tolerance at all, and the paper specifies
+%     Img_i only as "the avatar's rendered visual appearance" -- whatever map produces it
+%     carries the entire budget, and the same precision that rejects a reconstruction
+%     rejects a legitimate re-render, permanently, since FI_i was fixed at registration.
+%     One short paragraph. Say that bench/avatar_commitment.py sweeps the quantiser and
+%     finds no resolution that both rejects an adversary at 1e-4 and accepts a re-render
+%     at 1e-3, that the predecessor scheme \cite{zhang2024antidisguise} has the same
+%     exact-match structure, and that giving the appearance the error-tolerant encoding
+%     the scheme already gives the biometric is the obvious direction -- left to future
+%     work because it needs a specification of Img_i that neither paper provides.
+%
+% 9.3 Threats to validity, stated by you rather than by a reviewer. The per-bit entropy
 %     figure is synthetic, and the direction of that error favours the paper's conclusion.
 %     Timings are single-machine, which is why every headline number is also given in the
 %     original's own Table IV units. The commitment repair is analysed, not implemented.
 %     Whether the compared schemes also require a linear scan is not established here.
-% 9.3 Generality: the pattern -- a security argument parameterised by a quantity that only
+%     The per-bit entropy figure is synthetic and the commitment gap is named, not
+%     measured into a repair.
+% 9.4 Generality: the pattern -- a security argument parameterised by a quantity that only
 %     the instantiation fixes, and a cost comparison that omits the operation a claimed
 %     property requires -- is not specific to this scheme. The same two checks apply to
 %     \cite{ryu2022metaverse,kim2023did,patwe2024metaverse}.

@@ -31,12 +31,10 @@ from common import BENCH_DIR, RESULTS_DIR, load_json
 PAPER_DIR = os.path.join(BENCH_DIR, "..", "paper")
 TABLE_DIR = os.path.join(PAPER_DIR, "tables")
 FIGURE_DIR = os.path.join(PAPER_DIR, "figures")
-FIGURES = [
-    "fig7_scalability.png",
-    "fig8_key_entropy.png",
-    "fig9_commitment.png",
-    "fig10_masking.png",
-]
+# Only what the paper includes. fig9 (commitment tolerance) and fig10 (mask coverage)
+# are still produced into bench/results by plots_findings.py; both findings are reported
+# in prose, so neither is shipped as a float.
+FIGURES = ["fig7_scalability.png", "fig8_key_entropy.png"]
 
 
 def esc(text):
@@ -142,7 +140,12 @@ def tbl_scalability(label):
 
 
 def tbl_attacks():
-    """Attacks pivoted so the two versions sit side by side; the point is the row that differs."""
+    """
+    Only the rows where the two versions differ, plus a count of the rest.
+
+    Listing all of them would repeat the coverage tbl_claims already gives, at the cost
+    of a full page; what this table is for is the contrast.
+    """
     d = load_json("attacks.json")
     order, cells = [], {}
     for t in d["tests"]:
@@ -150,39 +153,65 @@ def tbl_attacks():
         if key not in cells:
             order.append(key)
             cells[key] = {}
-        verdict = t["server_said"] if t["outcome"] == "rejected" else t["server_said"]
+        entry = {"said": t["server_said"], "outcome": t["outcome"]}
         if t["version"] == "both":
-            cells[key]["published"] = cells[key]["repaired"] = verdict
+            cells[key]["published"] = cells[key]["repaired"] = entry
         else:
-            cells[key][t["version"]] = verdict
-    rows = [
+            cells[key][t["version"]] = entry
+
+    differing, identical = [], {"rejected": 0, "accepted": 0}
+    for claim, attack in order:
+        c = cells[(claim, attack)]
+        pub, rep = c.get("published"), c.get("repaired")
+        if pub and rep and pub["said"] == rep["said"]:
+            identical[pub["outcome"]] += 1
+        else:
+            differing.append(
+                [
+                    esc(claim),
+                    esc(attack),
+                    esc(pub["said"] if pub else "--"),
+                    esc(rep["said"] if rep else "--"),
+                ]
+            )
+    differing.append(
         [
-            esc(claim),
-            esc(attack),
-            esc(cells[(claim, attack)].get("published", "--")),
-            esc(cells[(claim, attack)].get("repaired", "--")),
+            "\\midrule " + f"{identical['rejected']} further attacks",
+            "replay, stale and future timestamps, forged and tampered MSG1, duplicate "
+            "registration and re-registration, unauthenticated and wrongly tagged "
+            "notifications, a deepfake against $FI_i$",
+            "rejected",
+            "rejected",
         ]
-        for claim, attack in order
-    ]
+    )
+    differing.append(
+        [
+            f"{identical['accepted']} properties",
+            "session keys differ across logins; no field of MSG1 repeats across sessions",
+            "hold",
+            "hold",
+        ]
+    )
     fs = {t["version"]: t for t in d["tests"] if "forward security" in t["claim"]}
     return write(
         "tbl_attacks.tex",
         table(
-            "Section~V's claims run as executed attacks, against the published MSG1 and "
-            "against the repaired one, on the same server.",
+            "Where the two versions differ. Every login attack was run against both, on "
+            "the same server; the attacks that behave identically are summarised in the "
+            "last row.",
             "tab:attacks",
-            "p{2.5cm}p{2.9cm}p{2.4cm}p{2.4cm}",
+            "p{2.2cm}p{4.0cm}p{2.1cm}p{2.1cm}",
             ["Claim", "Attack", "Published", "Repaired"],
-            rows,
-            size="\\footnotesize",
-            placement="p",
+            differing,
             note=(
-                f"{len(d['tests'])} tests in all. Every row behaves identically under both "
-                f"versions but one: with the record SS$_j$ stores and a recorded transcript, "
-                f"the published path yields the past session key and the repaired path does "
-                f"not (`{fs['published']['server_said']}' against "
-                f"`{fs['repaired']['server_said']}')."
+                f"{len(d['tests'])} tests in all. One row is the reason the repair exists: "
+                f"with the record SS$_j$ stores and a recorded transcript, the published "
+                f"path yields the past session key and the repaired path does not "
+                f"(`{esc(fs['published']['server_said'])}' against "
+                f"`{esc(fs['repaired']['server_said'])}'). The other two are checks the "
+                f"repair brings with it."
             ),
+            size="\\footnotesize",
         ),
     )
 
@@ -443,8 +472,6 @@ def main():
         tbl_scalability(args.label),
         tbl_repaired(),
         tbl_key_entropy(),
-        tbl_commitment(),
-        tbl_masking(),
         tbl_attacks(),
         tbl_symbolic(),
         tbl_claims(),
