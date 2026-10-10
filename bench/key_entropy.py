@@ -253,7 +253,13 @@ def main():
     ent = bit_min_entropy(args.faces, FACE_BITS)
     hbit = ent["per_bit_min_entropy"]
     measured = measured_flip_rate()
-    rates = sorted({*FLIP_RATES, round(measured["p"], 4)}) if measured else list(FLIP_RATES)
+    p_measured = round(measured["p"], 4) if measured else None
+    if p_measured is None:
+        rates = list(FLIP_RATES)
+    else:
+        # an assumed rate that close to the measured one draws the same curve and the
+        # same table row, so the measurement replaces it rather than sitting beside it
+        rates = sorted({r for r in FLIP_RATES if abs(r - p_measured) > 0.02} | {p_measured})
     if measured:
         print(
             f"Measured bit flip rate from eval/face_bits.py: p = {measured['p']:.4f}, "
@@ -278,15 +284,16 @@ def main():
     print(f"\nFeasibility: a provable positive lb needs H2(p) < h = {hbit:.3f}")
     for p in rates:
         ok = "provable" if h2(p) < hbit else "NOTHING PROVABLE at any code length"
+        tag = " (measured)" if p == p_measured else ""
         print(
-            f"  p = {p:.2f}:  H2(p) = {h2(p):.3f}   {ok}"
+            f"  p = {p:.3f}{tag}:  H2(p) = {h2(p):.3f}   {ok}"
             + (f", asymptotic yield {hbit - h2(p):.3f} bits per biometric bit" if h2(p) < hbit else "")
         )
 
     configured_t = int(galois.BCH(FACE_BITS, FACE_BCH_K).t)
     print(f"\nBest BCH code at each length, for a false reject rate under {TARGET_FRR:g}")
     print(
-        f"  {'p':>5} {'n':>5} {'t':>4} {'k':>5} {'rate':>6} {'FRR':>9} "
+        f"  {'p':>6} {'n':>5} {'t':>4} {'k':>5} {'rate':>6} {'FRR':>9} "
         f"{'lb sketch':>10} {'lb (k)':>7} {'lb':>6} {'asympt.':>8}"
     )
     grid = []
@@ -297,7 +304,8 @@ def main():
                 print(f"  {p:>5.2f} {n:>5}    --     --      --        --  no code meets the target")
                 continue
             bounds = lb_of(code, hbit)
-            row = {**code, **bounds, "p": p, "asymptotic": max(0.0, n * (hbit - h2(p)))}
+            row = {**code, **bounds, "p": p, "measured": p == p_measured,
+                   "asymptotic": max(0.0, n * (hbit - h2(p)))}
             grid.append(row)
             if n == FACE_BITS and code["k"] != FACE_BCH_K:
                 # the configured code at the same p, for a like-for-like reading
@@ -309,13 +317,14 @@ def main():
                         "frr": frr_exact(FACE_BITS, configured_t, p),
                         **lb_of(cfg, hbit),
                         "p": p,
+                        "measured": p == p_measured,
                         "asymptotic": max(0.0, FACE_BITS * (hbit - h2(p))),
                         "configured": True,
                     }
                 )
             mark = "  <- configured" if (n == FACE_BITS and code["k"] == FACE_BCH_K) else ""
             print(
-                f"  {p:>5.2f} {n:>5} {code['t']:>4} {code['k']:>5} {code['rate']:>6.3f} "
+                f"  {p:>6.3f} {n:>5} {code['t']:>4} {code['k']:>5} {code['rate']:>6.3f} "
                 f"{code['frr']:>9.1e} {bounds['lb_sketch']:>10.1f} "
                 f"{bounds['lb_code_dimension']:>7} {bounds['lb']:>6.1f} "
                 f"{row['asymptotic']:>8.1f}{mark}"

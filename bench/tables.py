@@ -224,7 +224,7 @@ def tbl_key_entropy():
         mark = "$^{*}$" if r.get("configured") else ""
         rows.append(
             [
-                f"{r['p']:.2f}",
+                f"{r['p']:.3f}" + ("$^{\\dagger}$" if r.get("measured") else ""),
                 f"{r['n']}",
                 str(r["t"]),
                 f"{r['k']}{mark}",
@@ -261,7 +261,15 @@ def tbl_key_entropy():
                 f"information about $w$, so for BCH({conf['n']},\\,{conf['k']}) the guarantee is "
                 f"vacuous once the biometric bits carry under $h = {sens['h_zero']:.3f}$ bits each; "
                 f"$h = {d['per_bit_min_entropy']:.2f}$ here, measured on the face pipeline and "
-                f"the most favourable value available."
+                f"the most favourable value available. "
+                + (
+                    f"$^{{\\dagger}}$ the bit error rate measured on real captures "
+                    f"($p = {d['measured_flip_rate']['p']:.4f}$, "
+                    f"{d['measured_flip_rate']['probes']} probes over "
+                    f"{d['measured_flip_rate']['occasions']} occasions); the other rates are assumed."
+                    if d.get("measured_flip_rate")
+                    else ""
+                )
             ),
         ),
     )
