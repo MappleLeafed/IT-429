@@ -6,10 +6,17 @@ out of reach here, but p does not: it is a within-person quantity, and two captu
 one face measure it. Everything else in that analysis sweeps p over an assumed range;
 this replaces the assumption for whichever faces are available.
 
-WHAT IT RECORDS. Flip counts and nothing else. No image, no embedding and no bit vector
-is written to disk, and the enrolment template lives only in memory for the length of
-one run, so a run is self-contained and an impostor probe needs the other person present
-rather than a stored template.
+TWO STEPS, AND THEY HAVE TO BE SEPARATE RUNS. Enrol once; probe later, repeatedly, over
+hours and days. An enrolment and its probes taken in one sitting measure the camera's
+noise floor: the 63 bits are chosen as the dimensions furthest from the sign boundary, so
+nothing flips, and the run reports p = 0, which is not a re-capture rate and is not a
+number to publish.
+
+WHAT IT RECORDS. Enrolment writes the 63 kept positions and the 63 enrolled bits to
+bench/results/, so a probe days later has something to compare against. That is
+biometric-derived, and it is the same class of data the scheme itself puts in sigma_i
+and treats as public helper data; it stays on this machine, under a gitignored path.
+Probes record a flip count and nothing more. No image and no embedding is ever written.
 
 HOW TO RUN IT, AND WHY THE PROTOCOL MATTERS. A real re-capture happens later, in other
 light, with the head held differently. Ten frames grabbed back to back measure the
@@ -24,9 +31,11 @@ than useless, because it will look like good news. So:
 The run prints how far apart the probes were, so a run that was too quick is visible
 afterwards rather than silently averaged in.
 
-    python eval/face_bits.py --subject S1 --probes 4
-    python eval/face_bits.py --subject S1 --probes 2 --impostor   # someone else sits down
-    python eval/face_bits.py --report                             # pool everything so far
+    python eval/face_bits.py --subject S1 --enrol      # once, today
+    python eval/face_bits.py --subject S1 --probes 2   # later today, elsewhere, other light
+    python eval/face_bits.py --subject S1 --probes 2   # tomorrow
+    python eval/face_bits.py --subject S1 --probes 1 --impostor   # someone else sits down
+    python eval/face_bits.py --report                  # pool everything so far
 
 DEPENDENCIES. numpy and opencv, nothing else. In particular not galois, numba or scipy:
 a machine with a webcam is exactly the kind that has a half-built scientific stack, and
@@ -56,6 +65,10 @@ from config import FACE_BCH_K, FACE_BITS, FACE_ENROL_FRAMES, FACE_LOGIN_FRAMES  
 CAPACITY = next(t for t, k in bch_family(FACE_BITS) if k == FACE_BCH_K)
 
 STORE = os.path.join(RESULTS_DIR, "face_bits.json")
+
+
+def enrol_path(subject):
+    return os.path.join(RESULTS_DIR, f"face_enrol_{subject}.json")
 
 
 def flips(enrolled, probe):
@@ -96,52 +109,91 @@ def capture(n_frames, camera, simulate, seed, jitter=None):
     return biometric_camera.template(biometric_camera.capture_from_webcam(n_frames, camera))
 
 
-def collect(args):
-    if not args.simulate:
-        import biometric_camera
+def do_enrol(args):
+    """Capture once and keep the positions and bits a later probe needs."""
+    template = capture(FACE_ENROL_FRAMES, args.camera, args.simulate, args.seed)
+    positions = np.argsort(-np.abs(template))[:FACE_BITS]
+    bits = (template[positions] > 0).astype(int)
+    with open(enrol_path(args.subject), "w", newline="\n") as f:
+        json.dump(
+            {
+                "subject": args.subject,
+                "at": time.time(),
+                "positions": [int(i) for i in positions],
+                "bits": [int(b) for b in bits],
+                "simulated": bool(args.simulate),
+            },
+            f,
+        )
+    print(f"  enrolled {args.subject} on {FACE_BITS} bits -> {enrol_path(args.subject)}")
+    print("\n  Now leave it. Come back in a few hours, and again tomorrow, and run")
+    print("  the same command with --probes instead of --enrol. Probes taken minutes")
+    print("  after this measure nothing.")
 
-        print("Loading the face models...")
-        biometric_camera._load()  # the detector and recogniser only, not the decoder
 
-    input(f"\nEnrolment. Look at the camera and press Enter ({FACE_ENROL_FRAMES} frames): ")
-    enrolled = capture(FACE_ENROL_FRAMES, args.camera, args.simulate, args.seed)
-    t0 = time.time()
-    print(f"  enrolled on {FACE_BITS} bits")
+def do_probe(args):
+    path = enrol_path(args.subject)
+    if not os.path.exists(path):
+        print(f"No enrolment for {args.subject}. Run with --enrol first, then come back later.")
+        return
+    with open(path) as f:
+        enrolment = json.load(f)
+    positions = np.array(enrolment["positions"])
+    enrolled_bits = np.array(enrolment["bits"])
+    age_h = (time.time() - enrolment["at"]) / 3600
+    print(f"  enrolment for {args.subject} is {age_h:.1f} h old")
+    if age_h < 0.5 and not args.simulate:
+        print("  That is too recent to mean anything. Probe again in a few hours.")
 
     data = load()
     kind = "impostor" if args.impostor else "genuine"
     for i in range(args.probes):
         who = "someone else" if args.impostor else "you"
         input(
-            f"\nProbe {i + 1}/{args.probes} ({kind}). Move, change the light, then {who} "
-            f"sit down and press Enter: "
+            f"\nProbe {i + 1}/{args.probes} ({kind}). Change the light or the room, then "
+            f"{who} sit down and press Enter: "
         )
-        probe = capture(
+        template = capture(
             FACE_LOGIN_FRAMES,
             args.camera,
             args.simulate,
             args.seed + (500 if args.impostor else 0),
             jitter=1000 + i,
         )
-        n = flips(enrolled, probe)
-        gap = time.time() - t0
+        n = int(np.sum((template[positions] > 0) != (enrolled_bits > 0)))
         data["probes"].append(
             {
                 "subject": args.subject,
                 "kind": kind,
                 "flips": n,
                 "bits": FACE_BITS,
-                "seconds_after_enrolment": round(gap, 1),
-                "simulated": bool(args.simulate),
+                "hours_after_enrolment": round(age_h, 2),
+                "simulated": bool(args.simulate or enrolment["simulated"]),
             }
         )
         verdict = "within" if n <= CAPACITY else "beyond"
         print(
             f"  {n}/{FACE_BITS} bits changed  ({n / FACE_BITS:.3f})  -- {verdict} the "
-            f"code's {CAPACITY}-bit budget, {gap / 60:.1f} min after enrolment"
+            f"code's {CAPACITY}-bit budget, {age_h:.1f} h after enrolment"
         )
     save(data)
     print(f"\nWrote {STORE}")
+
+
+def collect(args):
+    if not args.simulate:
+        import biometric_camera
+
+        print("Loading the face models...")
+        biometric_camera._load()  # the detector and recogniser only, not the decoder
+    if args.enrol:
+        input(
+            f"\nEnrolment for {args.subject}. Look at the camera and press Enter "
+            f"({FACE_ENROL_FRAMES} frames): "
+        )
+        do_enrol(args)
+    else:
+        do_probe(args)
 
 
 def report():
@@ -165,14 +217,19 @@ def report():
     if gen:
         fl = [r["flips"] for r in gen]
         p = sum(fl) / (len(fl) * FACE_BITS)
-        gaps = [r["seconds_after_enrolment"] / 60 for r in gen]
+        gaps = [r.get("hours_after_enrolment", r.get("seconds_after_enrolment", 0) / 3600) for r in gen]
         print(f"\n  flips per probe: {sorted(fl)}")
         print(f"  measured p = {p:.4f}   ({sum(fl)} flips over {len(fl)} x {FACE_BITS} bits)")
-        print(f"  probes taken {min(gaps):.1f} to {max(gaps):.1f} minutes after enrolment")
-        if max(gaps) < 2:
+        print(f"  probes taken {min(gaps):.1f} to {max(gaps):.1f} hours after enrolment")
+        if max(gaps) < 0.5:
             print(
-                "  WARNING: every probe was within two minutes of enrolment. This is the "
+                "  WARNING: every probe was within half an hour of enrolment. This is the "
                 "camera's\n           noise floor, not a re-capture rate. Do not publish it."
+            )
+        elif max(gaps) < 20:
+            print(
+                "  Note: no probe is a day old yet. Lighting changes across days are the "
+                "bulk of\n        real drift, so treat this as a lower bound on p."
             )
         rejected = sum(1 for f in fl if f > t)
         print(f"  false rejects at the configured t = {t}: {rejected}/{len(fl)}")
@@ -190,7 +247,8 @@ def report():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--subject", default="S1", help="an anonymous label, not a name")
-    ap.add_argument("--probes", type=int, default=4)
+    ap.add_argument("--enrol", action="store_true", help="capture the enrolment, once")
+    ap.add_argument("--probes", type=int, default=2)
     ap.add_argument("--impostor", action="store_true", help="the probes are a different person")
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--report", action="store_true", help="pool everything recorded so far")
@@ -201,8 +259,9 @@ def main():
         report()
     else:
         collect(args)
-        print()
-        report()
+        if not args.enrol:
+            print()
+            report()
 
 
 if __name__ == "__main__":
