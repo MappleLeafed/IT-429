@@ -131,6 +131,11 @@ def table(caption, label, colspec, header, rows, note=None, size=None, placement
     return "\n".join(lines) + "\n"
 
 
+# The paper is tight on space and these tables are evidence, not data dumps, so the
+# rows below are a subset. The full grid is in bench/results/*.json.
+PAPER_N = (1, 100, 1_000, 5_000, 10_000)
+
+
 def tbl_scalability(label):
     d = load_json(f"scalability_{label}.json")
     rows = [
@@ -143,6 +148,7 @@ def tbl_scalability(label):
             f"{r['indexed_hit_ms']:.4f}",
         ]
         for r in d["rows"]
+        if r["N"] in PAPER_N
     ]
     fit = d["fit"]
     return write(
@@ -254,6 +260,10 @@ def tbl_key_entropy():
     conf = d["configured"]
     rows = []
     for r in sorted(d["grid"], key=lambda r: (r["p"], r["n"], -r["k"])):
+        if r["n"] == 127:
+            continue
+        if r["n"] == 63 and not r.get("configured") and not r.get("measured"):
+            continue
         mark = "$^{*}$" if r.get("configured") else ""
         rows.append(
             [

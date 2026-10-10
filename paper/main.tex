@@ -11,8 +11,13 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{array}
-% left-aligned wrapped columns for the evaluation tables; justification inside a
-% two-centimetre column stretches word spacing badly
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+
+% left-aligned wrapped columns; justification inside a narrow column stretches
+% word spacing badly
 \newcolumntype{L}{>{\raggedright\arraybackslash}p{2.1cm}}
 \newcolumntype{M}{>{\raggedright\arraybackslash}p{2.4cm}}
 \newcolumntype{N}{>{\raggedright\arraybackslash}p{2.5cm}}
@@ -20,51 +25,39 @@
 \newcolumntype{Q}{>{\raggedright\arraybackslash}p{2.5cm}}
 \newcolumntype{R}{>{\raggedright\arraybackslash}p{1.9cm}}
 \newcolumntype{S}{>{\raggedright\arraybackslash}p{5.0cm}}
-\usepackage{amsmath}
-\usepackage{amssymb}
-\usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning}
-\usepackage[hidelinks]{hyperref}
-\graphicspath{{figures/}}
 
 \begin{document}
 
-\title{Instantiating a First-Image Commitment Scheme for\\Avatar Authentication: Three Corrections and\\a Repaired Variant}
+\title{Instantiating a First-Image Commitment Scheme for Avatar
+Authentication: Three Corrections and a Repaired Variant}
 \titlerunning{Instantiating a First-Image Commitment Scheme}
 
-\author{Utkarsh Shukla\orcidID{0009-0000-0000-0000} \and
-Coauthor Name\orcidID{0009-0000-0000-0000}}
-\authorrunning{U. Shukla and C. Name}
-
+\author{Aaryan Lodugu Reddy \and Aryan Deshmukh \and Utkarsh Shukla}
+\authorrunning{A. Lodugu Reddy et al.}
 \institute{Department of Information Technology, National Institute of
-Technology Karnataka, Surathkal, Mangalore 575025, India\\
-\email{utkarshshukla070@gmail.com}}
+Technology Karnataka, Surathkal 575025, India\\
+\email{\{aaryan.231ai001,aryan.231ai006,utkarshshukla.231ai040\}@nitk.edu.in}}
 
 \maketitle
 
 \begin{abstract}
-Avatar authentication asks a different question from user authentication: the
-party to be identified is a rendered figure in a shared scene, and the binding
-between that figure and a human has to be established without revealing either.
-A recent scheme answers this with a \emph{first-image commitment} --- a hash of
-the avatar's first rendered appearance --- together with a fuzzy extractor over
-the user's biometric, and reports a login that costs eight hash evaluations on
-the user side, six on the server side, 1312 bits on the wire, and no public-key
-operation at all. We instantiate that scheme in full, including a camera
-biometric path, and find that the three quantities its analysis leaves free each
-change a claimed result once they are fixed. The claimed perfect forward secrecy
-cannot hold, because a session key agreed without any public-key operation is
-determined by long-term values that the specification stores in the clear on the
-server; we recover a past session key from one server record and one recorded
-transcript. Server cost is linear in the registered user base rather than
-constant, because an identifier-free login forces a scan: 71\,ms at $N = 10{,}000$
-for a request carrying no valid credential. The security bound's parameter $lb$
-is a bit length where the proof needs an entropy, and for a face modality at a
-measured bit error rate of $0.155$ the provable value is about 15 bits rather
-than the key length. We give a repaired variant with ephemeral Diffie--Hellman,
-pseudonym indexing and full mask coverage. It restores every claimed property,
-costs 0.23\,ms more per login as measured, and remains 25\% cheaper in
-computation than the cheapest scheme it was compared against.
+A recent avatar authentication scheme for the metaverse commits to the
+avatar's first rendered image and derives a device key from the user's
+biometric through a fuzzy extractor, reporting a login that costs eight hash
+evaluations on the user side, six on the server side, 1312 bits, and no
+public-key operation. We implement all four phases, including a camera
+biometric path, and find that three quantities the published analysis leaves
+free each change a stated result once fixed. Perfect forward secrecy cannot
+hold: a login performing no public-key operation determines its session key
+from long-term values the specification stores in the clear on the server, and
+one server record with one recorded transcript recovers a past key. Server
+cost is linear in the registered user base rather than constant, because an
+identifier-free login cannot be indexed --- 74\,ms per forged login at $N =
+10{,}000$ in the original's own units. The bound's parameter $lb$ is a bit
+length where the proof requires an entropy; at a measured bit error rate of
+$0.155$ the provable value for a face is about 15 bits. A repaired variant
+restores all three properties for 0.23\,ms per login and remains 25\% cheaper
+in computation than the cheapest scheme in the original's comparison.
 
 \keywords{Metaverse \and Avatar authentication \and Fuzzy extractor \and
 Biometric key entropy \and Forward secrecy \and Protocol analysis.}
@@ -74,954 +67,478 @@ Biometric key entropy \and Forward secrecy \and Protocol analysis.}
 \section{Introduction}
 
 Shared virtual environments have made the avatar, rather than the account, the
-visible unit of identity. Two people who meet in a virtual room see each other's
-avatars and nothing else, and the question each needs answered --- is this figure
-controlled by the party it claims --- is not the question a login answers. A
-login establishes that some human presented the right credential to a server; it
-says nothing about which rendered figure in which scene that human is now
-driving. The gap matters because an avatar's appearance is public to everyone in
-the scene and therefore trivially copyable, and because the natural fix, putting
-a persistent identifier on the avatar, destroys the unlinkability that makes a
-virtual persona worth having. A line of recent work has taken up this problem
-under various combinations of blockchain anchoring, biometric key derivation and
-physically unclonable
-functions~\cite{ryu2022metaverse,kim2023did,patwe2024metaverse,son2022digitaltwin,li2022mutualauth}.
+visible unit of identity. Two people meeting in a virtual room see each other's
+avatars and nothing else, and the question each needs answered --- is this
+figure controlled by the party it claims --- is not the one a login answers. An
+avatar's appearance is public to everyone in the scene and so copyable, while
+attaching a persistent identifier destroys the unlinkability that makes a
+virtual persona useful. Recent work addresses this through blockchain anchoring,
+biometric key derivation and physically unclonable
+functions~\cite{ryu2022metaverse,kim2023did,patwe2024metaverse,%
+son2022digitaltwin,li2022mutualauth}.
 
-The scheme we study~\cite{chen2026avatar} answers it with a commitment to the
-avatar's \emph{first} rendered image. At registration the user's device computes
-$FI_i = h(Img_i \,\|\, x_3)$ over the avatar's initial appearance and a
-server-held secret, and the commitment, not the appearance, is what later
-sessions check against. A fuzzy extractor over the user's biometric supplies a
-reproducible key $r_i$ that protects the values stored on the device, a
-blockchain holds only the pair $(HID_i, PK_i)$ so that no personal data is
-published, and the login message carries no identifier at all. The paper proves
-session-key secrecy in the Real-Or-Random model, claims perfect forward
-security, and reports a login costing $8T_h + T_f$ on the user side, a constant
-$6T_h$ on the server side, and 1312 bits in two messages --- cheaper, on its own
-comparison, than every scheme it is measured against.
+The scheme studied here~\cite{chen2026avatar} commits to the avatar's
+\emph{first} rendered image: the device computes $FI_i = h(Img_i \| x_3)$ at
+registration, and later sessions check against the commitment rather than the
+appearance. A fuzzy extractor over the user's biometric supplies a
+reproducible key $r_i$ protecting the device's stored values, a blockchain
+holds only $(HID_i, PK_i)$, and the login message carries no identifier. The
+paper proves session-key secrecy in the Real-Or-Random model, claims perfect
+forward security, and reports a login costing $8T_h + T_f$ for the user, a
+constant $6T_h$ for the server, and 1312 bits.
 
-That efficiency has a single source, and it is also the problem. Table~V
-of~\cite{chen2026avatar} charges zero elliptic-curve point multiplications to
-either party, where each of the five compared schemes performs between three and
-seven per side. A login that does no public-key work is cheap by construction;
-it is also, by construction, a login whose session key is a deterministic
-function of long-term secrets and transmitted nonces. Forward secrecy is not an
-additional property such a protocol happens to lack --- it is incompatible with
-the cost structure that makes the comparison favourable. This is the first of
-three findings, and the other two have the same shape: a quantity that the
-analysis leaves free, fixed only when somebody builds the thing. The server's
-constant cost is constant only per record, and an identifier-free login gives
-the server no way to find the record. The security bound's parameter $lb$ is
-defined as the bit length of the biometric key, and a bit length is not an
-entropy. We instantiate the scheme, fix all three quantities, and find that each
-one changes a stated result. We then repair the scheme and show that the
-architecture survives: with all three repairs it still beats the cheapest
-compared scheme by 25\% in computation and sits below every one of them in
-energy.
+That efficiency has one source. Table~V of~\cite{chen2026avatar} charges zero
+elliptic-curve point multiplications to either party, where each of the five
+compared schemes performs between three and seven per side. A login that does
+no public-key work is cheap by construction, and its session key is likewise a
+deterministic function of long-term secrets and transmitted nonces: forward
+secrecy is not a property such a protocol happens to lack, but one
+incompatible with the cost structure that makes the comparison favourable. The
+other two findings have the same shape. The server's constant cost is constant
+per record, and an identifier-free login gives it no way to find the record;
+the parameter $lb$ is defined as the bit length of the biometric key, and a
+bit length is not an entropy. We fix all three quantities and find that each
+changes a stated result, then repair the scheme and show the architecture
+survives.
 
 \paragraph{Contributions.}
-\begin{enumerate}
-\item A complete implementation of all four phases of~\cite{chen2026avatar} ---
-initialisation, registration, login and mutual authentication, and
-avatar-to-avatar authentication --- with a real camera biometric path, a
-running server, and regenerated counterparts to Tables~IV--IX of the original.
-The implementation is what licenses everything that follows, and the agreement
-with the published tables is reported in Section~\ref{sec:scheme}.
-\item Three corrections, each stated against an explicit claim and each carrying
-a number: perfect forward security does not hold
-(Section~\ref{sec:forwardsecrecy}); server cost is $\Theta(N)$, not $O(1)$
-(Section~\ref{sec:scalability}); and the provable value of $lb$ for a face
-modality is about 15 bits, not the key length (Section~\ref{sec:entropy}). The
-methods used to establish these are all standard. What is new is the result
-about this scheme, which nobody had instantiated and checked.
-\item A repaired variant with the three repairs costed in the original's own
-units and measured here, which stays the cheapest of the compared set in
-computation and energy and becomes the most expensive in storage
-(Section~\ref{sec:repaired}).
-\item An executed security evaluation: 33 attack and property tests run against
-the live server, every login attack against both the published and the repaired
-path, alongside a symbolic deduction analysis and a claim-by-claim audit of all
-eleven security arguments of the original (Section~\ref{sec:evaluation}).
-\end{enumerate}
-
-Section~\ref{sec:related} places the work. Section~\ref{sec:scheme} summarises
-the scheme and the implementation. Sections~\ref{sec:forwardsecrecy},
-\ref{sec:scalability} and~\ref{sec:entropy} give the three findings,
-Section~\ref{sec:repaired} the repaired variant,
-Section~\ref{sec:evaluation} the evaluation, and
-Sections~\ref{sec:discussion} and~\ref{sec:conclusion} discuss and conclude.
+We contribute a complete implementation of all four phases
+of~\cite{chen2026avatar}, with a camera biometric path and a running server,
+reproducing Tables~IV--IX of the original; three corrections, each against an
+explicit claim --- perfect forward security does not hold
+(Section~\ref{sec:fs}), server cost is $\Theta(N)$ rather than $O(1)$
+(Section~\ref{sec:scal}), and the provable $lb$ for a face modality is about 15
+bits (Section~\ref{sec:ent}); a repaired variant costed in the original's units
+and measured here (Section~\ref{sec:rep}); and an executed evaluation of 33
+attack and property tests against the live server, with a symbolic deduction
+analysis and an audit of all eleven security claims (Section~\ref{sec:eval}).
+Every method used is standard; what is new is the result about this scheme.
 
 % =====================================================================
 \section{Related Work}\label{sec:related}
 
 \paragraph{Metaverse and avatar authentication.}
-Ryu et al.~\cite{ryu2022metaverse} give a blockchain-assisted scheme for
-metaverse access, Kim et al.~\cite{kim2023did} build on decentralised
-identifiers, and Patwe and Mane~\cite{patwe2024metaverse} add a physically
-unclonable function on the device side; Son et al.~\cite{son2022digitaltwin} and
-Li et al.~\cite{li2022mutualauth} treat the closely related digital-twin and
-mutual-authentication settings. These five are exactly the schemes against which
-\cite{chen2026avatar} reports its Tables~V and~VI, so our re-measurement inherits
-the comparison without needing to reconstruct it. What this group leaves open is
-the avatar itself: each authenticates a user to a server, and the binding to a
-particular rendered figure is assumed rather than established.
+Ryu et al.~\cite{ryu2022metaverse} give a blockchain-assisted access scheme,
+Kim et al.~\cite{kim2023did} build on decentralised identifiers, Patwe and
+Mane~\cite{patwe2024metaverse} add a physically unclonable function, and Son
+et al.~\cite{son2022digitaltwin} and Li et al.~\cite{li2022mutualauth} treat
+the adjacent digital-twin and mutual-authentication settings. These five are
+the schemes against which~\cite{chen2026avatar} reports its Tables~V and~VI,
+so our re-measurement inherits that comparison; each authenticates a user to a
+server, with the binding to a rendered figure assumed. Zhang et
+al.~\cite{zhang2024antidisguise} instead authenticate an avatar against the
+first meeting it took part in. Both that check and the first-image commitment
+are exact, with no stated tolerance, which Section~\ref{sec:disc} returns to.
 
-\paragraph{Biometric key derivation.}
+\paragraph{Biometric key derivation and its limits.}
 Fuzzy extractors~\cite{dodis2008fuzzy} and fuzzy commitment~\cite{juels1999fuzzy}
 are the standard route from a noisy biometric to a reproducible key, with
-reusability treated by Boyen~\cite{boyen2004reusable}. A second line reports that
-these constructions underdeliver on real modalities. Ballard et
-al.~\cite{ballard2008subtleties} show how easily the security of a biometric key
-generator is overstated when the entropy of the source is assumed rather than
-measured, and Keller et al.~\cite{keller2021fuzzycommitments} unlock 96\% of
-accounts in a fuzzy-commitment system built over deep face embeddings. We
-position Section~\ref{sec:entropy} against the latter explicitly and
-generously. Keller et al.\ attack empirically and state plainly that the
-min-entropy of biometric data cannot easily be determined, which is why they
-avoid a formal accounting; we do that accounting and carry the result into a
-protocol's own security bound. Their empirical result is independent evidence
-that the provable figures we report are, if anything, generous.
+reusability treated by Boyen~\cite{boyen2004reusable}. Ballard et
+al.~\cite{ballard2008subtleties} show how readily such a construction's security
+is overstated when source entropy is assumed rather than measured, and Keller et
+al.~\cite{keller2021fuzzycommitments} unlock 96\% of accounts in a
+fuzzy-commitment system over deep face embeddings, noting that biometric
+min-entropy cannot easily be determined and so avoiding a formal accounting.
+Section~\ref{sec:ent} performs that accounting inside a protocol's security
+bound; their empirical result indicates the provable figures below are generous.
 
-\paragraph{First-impression commitments.}
-Zhang et al.~\cite{zhang2024antidisguise} introduced the idea of authenticating
-an avatar against the first meeting it took part in, and \cite{chen2026avatar}
-commits to the first rendered image instead. It is worth noting for
-Section~\ref{sec:discussion} that the earlier scheme's match is also an exact
-cryptographic check with no stated tolerance. The tolerance of a first-image
-check is a gap this whole line of work shares, and we name it rather than treat
-it.
-
-\paragraph{Analysing deployed schemes.}
-Two instruments recur throughout this family: the Dolev--Yao
-model~\cite{dolev1983security} and the Real-Or-Random model, with password
-guessing priced through a Zipf distribution~\cite{wang2017zipf}. The methodological observation
-behind the present paper is that security arguments in this family are
-parameterised by quantities, such as the dictionary size $|D|$ and the key
-length $lb$, that are fixed only when the scheme is instantiated. Instantiating
-is therefore part of evaluating.
-
-\paragraph{Two adjacent literatures we apply rather than extend.}
-Both of the following are standard, and we name them so that no reader mistakes
-an application for a contribution. First, identifier-free authentication forces
-the server to search, and the remedy is an updating pseudonym with a
-desynchronisation window. Private authentication for RFID has worked on exactly
-this problem since the mid-2000s; Burmester et
-al.~\cite{burmester2008constantlookup} give a constant-lookup protocol of this
-shape. Section~\ref{sec:scalability}'s finding is that this scheme's $MSG_1$ has
-the same structure and that its cost analysis does not account for it, and
-repair R2 in Section~\ref{sec:repaired} is the standard remedy, not a new one.
-Second, the entropy accounting of Section~\ref{sec:entropy} is likewise
-standard. Dodis et al.~\cite{dodis2007survey} give the code-offset entropy loss
-as $n - k$ and, for random bit errors, an entropy loss of $nH_2(p) - o(n)$ ---
-which is the asymptotic form $n(h - H_2(p))$ we use. What
-Section~\ref{sec:entropy} adds is the finite-length instantiation for a face
-modality, a measured bit error rate, and the consequence for one published
-scheme's security bound.
+\paragraph{Two standard techniques.} Repair R2 below is exactly the updating pseudonym with a desynchronisation window used
+in RFID private authentication since the
+mid-2000s~\cite{burmester2008constantlookup}, not a new mechanism, and
+Section~\ref{sec:ent} applies the code-offset entropy loss $n-k$ and the
+random-error loss $nH_2(p) - o(n)$ of Dodis et al.~\cite{dodis2007survey},
+adding only the finite-length instantiation, a measured error rate and the
+consequence for one published bound. Security arguments in this family are parameterised by
+quantities such as $|D|$ and $lb$ that only an instantiation
+fixes~\cite{dolev1983security,wang2017zipf}, which is this paper's
+methodological point.
 
 % =====================================================================
-\section{The Scheme Under Study}\label{sec:scheme}
+\section{The Scheme and the Implementation}\label{sec:scheme}
 
-We summarise only what Sections~\ref{sec:forwardsecrecy} to~\ref{sec:entropy}
-need, and we keep the original's symbols so that the findings can be stated in
-them. Table~\ref{tab:notation} fixes the notation.
+\paragraph{Notation.}
+$U_i$ and $SS_j$ are a user and a scenario server; $ID_i$, $PW_i$, $B_i$ the
+user's identity, password and biometric; $avt_i$, $Img_i$ the avatar's name
+and first appearance; $RID_i$, $D_1$ a registration pseudo-identity and a
+shared long-term value; $r_i$, $\sigma_i$ the biometric key and helper data;
+$x_3$ a server secret; $x_4$, $x_5$ per-session random values; $T_1$, $T_2$
+timestamps; $SK$ the session key; and $T_h$, $T_m$, $T_f$ the cost of a hash,
+a point multiplication and a fuzzy extraction.
 
-\begin{table}[t]
-\caption{Notation, following~\cite{chen2026avatar}.}\label{tab:notation}
-\centering
-\footnotesize
-\begin{tabular}{ll}
-\toprule
-Symbol & Meaning \\
-\midrule
-$U_i$, $SS_j$ & user $i$ and scenario server $j$ \\
-$ID_i$, $PW_i$, $B_i$ & identity, password and biometric of $U_i$ \\
-$avt_i$, $Img_i$ & avatar name and first rendered appearance \\
-$FI_i = h(Img_i \| x_3)$ & first-image commitment \\
-$RID_i$, $D_1$ & registration pseudo-identity and shared long-term value \\
-$r_i$, $\sigma_i$ & biometric key and helper data from the fuzzy extractor \\
-$x_3$ & server secret used in the commitment \\
-$x_4$, $x_5$ & per-session random values of $U_i$ and $SS_j$ \\
-$T_1$, $T_2$ & timestamps \\
-$SK$ & session key \\
-$h(\cdot)$, $\oplus$, $\|$ & hash, bitwise XOR, concatenation \\
-$T_h$, $T_m$, $T_f$ & cost of a hash, a point multiplication, a fuzzy extraction \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{The Four Phases}
-
-\paragraph{Initialisation.}
-A trusted registration authority publishes the system parameters and issues each
-scenario server $SS_j$ an identity $SID_j$ and a secret $x_3$.
-
-\paragraph{Registration.}
-$U_i$ chooses $ID_i$ and $PW_i$, captures $B_i$, and runs the fuzzy extractor's
-generation procedure to obtain $(r_i, \sigma_i)$. The registration authority
-returns $RID_i$ and $D_1$, and the device retains
-$HRID_i = RID_i \oplus h(ID_i \| PW_i \| r_i)$, a masked $D_1$ written $HD_1$, a
-verifier $UG_i$ and the helper data $\sigma_i$. The avatar's first rendering
-fixes $FI_i = h(Img_i \| x_3)$. Two facts from this phase are used repeatedly
-below: the blockchain holds only $(HID_i, PK_i)$, and $SS_j$ stores the record
-$\{avt_i, RID_i, D_1, FI_i, x_3\}$ \emph{locally and in the clear}.
-
-\paragraph{Login and mutual authentication.}
-Two messages, shown in Fig.~\ref{fig:flow}. The device recovers $r_i$ from a
-fresh biometric reading and $\sigma_i$, reconstructs $RID_i$ and $D_1$, draws a
-random $x_4$, and sends
+\paragraph{The four phases.}
+A registration authority issues each $SS_j$ an identity $SID_j$ and the secret
+$x_3$. At registration $U_i$ runs the fuzzy extractor for $(r_i, \sigma_i)$,
+receives $RID_i$ and $D_1$, and the device retains $HRID_i = RID_i \oplus
+h(ID_i \| PW_i \| r_i)$, a masked $HD_1$, a verifier $UG_i$ and $\sigma_i$;
+the first rendering fixes $FI_i = h(Img_i \| x_3)$. Two facts recur below: the
+blockchain holds only $(HID_i, PK_i)$, and $SS_j$ stores $\{avt_i, RID_i, D_1,
+FI_i, x_3\}$ locally and in the clear. Login is two messages. The device
+recovers $r_i$ from a fresh reading and $\sigma_i$, reconstructs $RID_i$ and
+$D_1$, draws $x_4$, and sends $MSG_1 = \{MS_1, MS_2, T_1\}$ with
 \begin{align}
-MS_1 &= (avt_i \,\|\, x_4) \oplus h(RID_i \,\|\, D_1 \,\|\, T_1), &
-MS_2 &= h(RID_i \,\|\, D_1 \,\|\, avt_i \,\|\, x_4 \,\|\, T_1).
+MS_1 &= (avt_i \| x_4) \oplus h(RID_i \| D_1 \| T_1), &
+MS_2 &= h(RID_i \| D_1 \| avt_i \| x_4 \| T_1).
 \end{align}
-The server unmasks $MS_1$, recomputes $MS_2$, draws $x_5$, and replies with
+The server unmasks $MS_1$, recomputes $MS_2$ and draws $x_5$, then returns
+$MSG_2 = \{MS_3, MS_4, T_2\}$, in which $D_2 = h(avt_i \| SID_j \| x_5)$ and
+$MS_3 = (D_2 \| x_5) \oplus h(avt_i \| D_1 \| T_2)$. Both sides then compute
 \begin{align}
-D_2 &= h(avt_i \,\|\, SID_j \,\|\, x_5), &
-MS_3 &= (D_2 \,\|\, x_5) \oplus h(avt_i \,\|\, D_1 \,\|\, T_2),
-\end{align}
-after which both sides compute
-\begin{align}
-SK &= h(avt_i \,\|\, x_4 \,\|\, D_2 \,\|\, x_5 \,\|\, SID_j \,\|\, D_1),
-& MS_4 &= h(D_2 \,\|\, x_5 \,\|\, D_1 \,\|\, SK \,\|\, T_2).
+SK &= h(avt_i \| x_4 \| D_2 \| x_5 \| SID_j \| D_1), &
+MS_4 &= h(D_2 \| x_5 \| D_1 \| SK \| T_2).
 \label{eq:sk}
 \end{align}
+In the fourth phase two logged-in users exchange avatar names and blockchain
+handles, and the server returns each the other's commitment, masked under a
+value derived from the respective session key.
 
-\paragraph{Avatar-to-avatar authentication.}
-Two users already logged in exchange avatar names and blockchain handles, the
-server returns to each party the other's commitment, masked under a value
-derived from the respective session key, and each then checks the counterpart's
-rendered appearance against the commitment it received.
-
-\begin{figure}[t]
-\centering
-\footnotesize
-\resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[>={Stealth[length=2mm]},node distance=6mm]
-\node (u) at (0,0) {$U_i$ (device)};
-\node (s) at (8.2,0) {$SS_j$ (scenario server)};
-\draw[thick] (u) -- ++(0,-3.5);
-\draw[thick] (s) -- ++(0,-3.5);
-\node[anchor=east,align=right] at (-0.15,-0.75)
-  {\scriptsize $r_i \leftarrow \mathrm{Rep}(B_i', \sigma_i)$\\
-   \scriptsize recover $RID_i, D_1$\\ \scriptsize pick $x_4$};
-\draw[->] (0.1,-1.55) -- node[above]{$MSG_1 = \{MS_1, MS_2, T_1\}$} (8.1,-1.55);
-\node[anchor=west,align=left] at (8.35,-2.1)
-  {\scriptsize scan all records\\ \scriptsize pick $x_5$};
-\draw[<-] (0.1,-2.85) -- node[above]{$MSG_2 = \{MS_3, MS_4, T_2\}$} (8.1,-2.85);
-\node at (4.1,-3.75) {\scriptsize both compute $SK = h(avt_i \| x_4 \| D_2 \| x_5 \| SID_j \| D_1)$};
-\end{tikzpicture}}
-\caption{The login phase as published. No elliptic-curve operation is performed
-by either party, and every input to $SK$ is either a long-term value or a nonce
-carried under a mask keyed on long-term values. The server has no identifier to
-index on, so ``scan records'' is a linear search
-(Section~\ref{sec:scalability}).}
-\label{fig:flow}
-\end{figure}
-
-\subsection{The Claims Under Examination}
-
-Three claims of~\cite{chen2026avatar} are examined below, stated as the original
-states them.
-\begin{description}
-\item[C1 (Section~V-6).] The scheme achieves perfect forward security: past
-session keys remain secret even against an adversary holding all long-term
-secret values, because $D_1$, $D_2$ and $RID_i$ are not exposed over the public
-channel.
-\item[C2 (Table~V).] The scenario server's login cost is $6T_h$, independent of
-the number of registered users.
-\item[C3 (Theorem~1).] The advantage of an adversary against session-key
-secrecy contains the term $q_s / (2^{lb-1}|D|)$, where $lb$ is the bit length of
-the biometric key $r_i$ and $|D|$ the password dictionary size.
-\end{description}
-
-\subsection{Implementation}\label{sec:impl}
-
-All four phases were implemented in Python~3.10 as a running client and Flask
-server. The abstract primitives were instantiated as follows: SHA-256 for
-$h(\cdot)$; NIST~P-256 for all elliptic-curve operations, with points
-transmitted in compressed SEC1 form (33 bytes); AES-256-GCM and ECIES for the
-registration channel; and two fuzzy-extractor constructions, a Reed--Solomon
-code-offset sketch for the simulated biometric and a BCH$(63,16)$ code-offset
-sketch for the camera path. The camera path uses YuNet~\cite{wu2023yunet} for
-face detection and SFace~\cite{zhong2021sface} for a 128-dimensional embedding,
-quantised to the 63 most stable coordinates. Measurements were taken on an
-x86-64 machine running Linux~6.8 with Python~3.10.12; every timing is the mean
-of at least 200 iterations, and all raw measurements are emitted as JSON by the
-benchmark scripts.
-
-The implementation reproduces the published accounting exactly where that
-accounting is checkable. The operation counts of Table~V ($8T_h + T_f$ for the
-user, $6T_h$ for the server, no point multiplication on either side) and the
-message sizes of Table~VI (608 and 704 bits, 1312 in total, under the size model
-of Section~VI-C in which a digest is 256 bits and an identity or random value
-160) are both reproduced without adjustment. We note in passing, without making
-anything depend on it, that a compact binary encoding of the same two messages
-occupies 1272 bits and a JSON-over-HTTP encoding 3208; the published figure is
-the right one for comparing protocols and we use it throughout.
+\paragraph{Implementation.}\label{sec:impl}
+All four phases were implemented in Python~3.10 as a client and Flask server,
+with SHA-256 for $h(\cdot)$, NIST~P-256 for elliptic-curve operations,
+AES-256-GCM and ECIES for registration, and two code-offset fuzzy extractors:
+Reed--Solomon for the simulated biometric and BCH$(63,16)$ for the camera path,
+which uses YuNet~\cite{wu2023yunet} for detection and
+SFace~\cite{zhong2021sface} for a 128-dimensional embedding quantised to its 63
+most stable coordinates. Timings are means of at least 200 iterations on an
+x86-64 machine running Linux~6.8. The operation counts of Table~V and the
+message sizes of Table~VI (608 and 704 bits, 1312 total) are reproduced without
+adjustment, which licenses the rest of the paper.
 
 % =====================================================================
-\section{Forward Secrecy}\label{sec:forwardsecrecy}
+\section{Forward Secrecy}\label{sec:fs}
 
-\subsection{The Claim}
-
-Section~V-6 of~\cite{chen2026avatar} argues that the scheme achieves perfect
-forward security: an adversary who obtains all long-term secret values still
-cannot recover past session keys, because $D_1$, $D_2$ and $RID_i$ are never
-exposed over the public channel. The claim is load-bearing rather than
-incidental. Section~III of the same paper positions forward secrecy as precisely
-the property that Dolev--Yao-only analyses of prior work cannot establish, and
-the conclusion repeats it.
-
-\subsection{Why It Cannot Hold}
-
-The argument against the claim needs no experiment; it follows from the paper's
-own cost table.
+Section~V-6 of~\cite{chen2026avatar} claims that past session keys stay secret
+against an adversary holding all long-term secret values, because $D_1$, $D_2$
+and $RID_i$ are not exposed over the public channel. The claim is load-
+bearing: Section~III positions forward secrecy as the property that Dolev--
+Yao-only analyses of prior work cannot establish. The argument against it
+follows from the paper's own cost table.
 
 \begin{proposition}\label{prop:fs}
-No key-exchange protocol provides forward secrecy if neither party performs
-a public-key operation and every per-session value travels under a mask keyed
-on long-term secrets.
+No key-exchange protocol provides forward secrecy if neither party performs a
+public-key operation and every per-session value travels under a mask keyed on
+long-term secrets.
 \end{proposition}
 
 \begin{proof}[Argument]
-Let $L$ be the set of long-term values and $\tau$ a recorded transcript. If no
-party performs a public-key operation, then every value either party computes is
-obtained from $L \cup \tau$ by hashing, XOR and concatenation, all of which are
-efficiently computable. The session key is such a value, so $SK$ is an
-efficiently computable function of $L$ and $\tau$. An adversary given $L$ and
-$\tau$ therefore computes $SK$.\qed
+Let $L$ be the long-term values and $\tau$ a recorded transcript. With no
+public-key operation, every value either party computes is obtained from $L
+\cup \tau$ by hashing, XOR and concatenation, all efficiently computable. The
+session key is such a value, so an adversary given $L$ and $\tau$ computes
+it.\qed
 \end{proof}
 
-Table~V of~\cite{chen2026avatar} charges login $8T_h + T_f$ on the user side and
-$6T_h$ on the server side, with no point multiplication on either, so the
-hypothesis of Proposition~\ref{prop:fs} is satisfied by the scheme's own
-accounting. Equation~(\ref{eq:sk}) makes the conclusion concrete: $SK$ is a hash
-of $avt_i$, $x_4$, $D_2$, $x_5$, $SID_j$ and $D_1$, of which $x_4$ and $x_5$
-travel under masks keyed on $RID_i$, $D_1$ and public timestamps.
+Table~V charges $8T_h + T_f$ and $6T_h$ with no point multiplication on either
+side, so the hypothesis holds by the scheme's own accounting.
 
-\subsection{Why the Published Argument Is Circular}
+The published argument turns on $D_1$, $D_2$ and $RID_i$ not appearing on the
+public channel, which does not separate them from the adversary's knowledge.
+$D_1$ and $RID_i$ are themselves long-term --- established once, used in every
+session, never refreshed --- so an adversary granted all long-term secret values
+holds them by assumption, and the argument assumes away the case it claims to
+cover; $D_2$ follows from $h(avt_i \| SID_j \| x_5)$, one public and two
+recoverable quantities. The realistic path is weaker than a device compromise:
+Section~IV-B has $SS_j$ store $\{avt_i, RID_i, D_1, FI_i, x_3\}$ in the clear,
+so one read of the server's store yields $RID_i$ and $D_1$ for every user.
 
-The argument of Section~V-6 turns on $D_1$, $D_2$ and $RID_i$ not appearing on
-the public channel, but this does not separate them from the adversary's
-knowledge. $D_1$ and $RID_i$ are themselves long-term values: established once
-at registration, used in every session, never refreshed. An adversary granted
-``all long-term secret values'' holds them by assumption, and the argument
-therefore assumes away exactly the case it claims to cover. $D_2$ is worse
-still, being a per-session value derived as $h(avt_i \| SID_j \| x_5)$ from one
-public and two recoverable quantities.
+The attack is three steps: unmask $MS_1$ with $h(RID_i \| D_1 \| T_1)$ for
+$avt_i$ and $x_4$, unmask $MS_3$ with $h(avt_i \| D_1 \| T_2)$ for $D_2$ and
+$x_5$, and evaluate~(\ref{eq:sk}). The recovered key is confirmed against the
+transcript's own $MS_4$, so the test cannot pass by accident. Against the live
+server it succeeds; against the repaired login with the same inputs it fails.
 
-The realistic attack path is weaker than a device compromise. Section~IV-B
-specifies that $SS_j$ stores $\{avt_i, RID_i, D_1, FI_i, x_3\}$ locally and in
-the clear. A single read of the server's store --- a database breach, a backup
-copy, a privileged insider --- yields $RID_i$ and $D_1$ for every registered
-user, and with them every past session key for which a transcript was recorded.
+\paragraph{Incomplete masking.}
+Under the paper's size model (Section~VI-C) the payloads of $MS_1$ and $MS_3$
+are 320 and 416 bits, each mask is a single 256-bit digest, and Table~VI costs
+both payloads in full; XOR with a shorter mask covers only its own length, so
+64 bits of $MS_1$ and 160 of $MS_3$ travel uncovered. The exposed bits of
+$MS_3$ are the whole of $x_5$, hence $D_2$, the server's entire contribution
+to $SK$, and those of $MS_1$ the low bits of $x_4$. $SK$ stands, since $D_1$
+never travels unmasked, but the session retains 96 bits of unguessed
+randomness where the construction intends 320; repair R3 closes this for one
+hash per side.
 
-\subsection{Executed}
-
-The attack is three steps. Unmask $MS_1$ with $h(RID_i \| D_1 \| T_1)$ to obtain
-$avt_i$ and $x_4$; unmask $MS_3$ with $h(avt_i \| D_1 \| T_2)$ to obtain $D_2$
-and $x_5$; evaluate~(\ref{eq:sk}). The recovered key is confirmed against the
-transcript's own $MS_4$, so the test cannot pass by accident. Run against the
-live server with the record the specification has it store and a transcript
-recorded from the public channel, the recovery succeeds; run against the
-repaired login of Section~\ref{sec:repaired} with the same inputs, it fails.
-This is the row of Table~\ref{tab:attacks} that differs between the two
-versions, and it is the reason the repair exists.
-
-\subsection{What Else the Transcript Gives Away}\label{sec:masking}
-
-Instantiating the scheme surfaced a second, smaller issue in the same two
-messages. Under the paper's own size model (Section~VI-C: a digest is 256 bits,
-an identity or random value 160), the payload of $MS_1$ is $avt_i \| x_4$ at 320
-bits and that of $MS_3$ is $D_2 \| x_5$ at 416 bits, while each mask is a single
-256-bit digest. Table~VI costs both payloads in full, so the specification
-intends the whole payload to be sent. XOR with a shorter mask covers only its
-own length: 64 bits of $MS_1$ and 160 bits of $MS_3$ travel with nothing over
-them.
-
-What that discloses is not symmetric. The 160 exposed bits of $MS_3$ are the
-whole of $x_5$, and therefore $D_2 = h(avt_i \| SID_j \| x_5)$, since $avt_i$ is
-public and $SID_j$ is the server's identity --- the server's entire contribution
-to $SK$. The 64 exposed bits of $MS_1$ are the low bits of $x_4$. Both are
-recovered directly from the message bytes with no key material.
-
-This does not break the session key: $D_1$ is a 256-bit value that never travels
-unmasked, and $SK$ stands. What is lost is margin. Against the adversary of
-Proposition~\ref{prop:fs} the session retains 96 bits of unguessed randomness
-where the construction intends 320. The repair is counter-mode expansion of the
-mask, R3 in Section~\ref{sec:repaired}: one additional hash per side and nothing
-on the wire.
-
-\subsection{A Presence Oracle in the Avatar Phase}\label{sec:oracle}
-
-Section~IV-D specifies the trigger for avatar-to-avatar authentication as
-``$U_i$ notifies the $SS_j$'' and says no more. As published, therefore, any
-party can ask the server to distribute both parties' first-image commitments for
-any pair of avatar names, and learn from whether the request succeeds which
-avatars are currently logged in. Avatar names are public --- everyone in the
-scene reads them --- so this is a presence oracle over the entire user base, and
-it sits badly with the anonymity and nontraceability argued in Section~V-2.
-
-Building it taught something that is worth recording, because it is this paper's
-method in miniature. Authenticating the notification with a tag under the
-session key closes the trigger. But an implementation that looks up the
-initiator's session \emph{before} verifying the tag still answers the same
-question for a caller who has not authenticated at all, because the lookup
-failure and the tag failure are distinguishable. Only the order of the two
-checks closes the oracle, and the order of two checks is not something a
-specification expresses. The probe row of Table~\ref{tab:attacks} is the
-corresponding test.
+\paragraph{A presence oracle.}
+Section~IV-D specifies the trigger for avatar-to-avatar authentication only as
+``$U_i$ notifies the $SS_j$'', so as published any party can have the server
+distribute both commitments for any pair of avatar names and learn from the
+outcome which avatars are logged in --- a presence oracle over the user base,
+since avatar names are public, in tension with the anonymity argued in
+Section~V-2. Authenticating it under the session key closes the oracle, but
+only if the tag is verified \emph{before} the initiator's session is looked
+up, since otherwise the two failures remain distinguishable.
 
 % =====================================================================
-\section{Login Cost Against the Size of the User Base}\label{sec:scalability}
+\section{Login Cost Against the Size of the User Base}\label{sec:scal}
 
-\subsection{The Observation}
+$MSG_1$ carries no identifier. This buys the unlinkability of Section~V-2 but
+leaves the server nothing to index on: it must, for each registered pair
+$(RID_i, D_1)$ in turn, unmask $MS_1$ and recompute $MS_2$, stopping at the
+first match. Table~V's $6T_h$ is the cost of one trial, which is the whole
+cost only when the first record matches. A genuine login costs $N/2$ trials on
+average; a forged one costs $N$ always, since nothing matches and the loop
+cannot exit early --- and it needs no credential, so 608 bits of attacker
+traffic buys $2N$ server hash evaluations.
 
-$MSG_1 = \{MS_1, MS_2, T_1\}$ carries no identifier. This is deliberate and is
-what buys the unlinkability of Section~V-2, but it leaves the server with
-nothing to index on. To authenticate the message the server must, for each
-registered pair $(RID_i, D_1)$ in turn, unmask $MS_1$ with
-$h(RID_i \| D_1 \| T_1)$ and recompute $MS_2$, stopping at the first match.
-Table~V's $6T_h$ is the cost of one such trial. It is the whole cost of a login
-only when the first record tried is the right one.
+Measured against $N$, a forged login fits
+$7.13\,\mu\mathrm{s} \times N$ with $R^2 = 0.99993$, reaching 71.1\,ms at
+$N = 10{,}000$ against the constant 0.0222\,ms that Table~V charges; a genuine
+login averages 35.6\,ms. The pseudonym-indexed variant of
+Section~\ref{sec:rep} is flat, with a fitted slope of $-5.3 \times 10^{-7}$\,ms
+per record.
 
-\subsection{Consequence}
+Restated in the original's units, so the result does not depend on our
+hardware: the scan costs two hash evaluations per record and Table~IV puts a
+server-side hash at $0.0037$\,ms, giving $0.0074N$\,ms --- 74\,ms at
+$N = 10{,}000$. One core then serves 13.5 forged logins per second, so 8.2\,kbps
+of attacker traffic saturates it and a 1\,Mbps flow occupies 122 cores.
 
-A genuine login costs $N/2$ trials on average. A forged one costs $N$ always,
-because nothing matches and the loop cannot exit early --- and a forged $MSG_1$
-requires no credential whatsoever, only two random strings of the right length.
-The second case is the sharper one, and it converts an authentication protocol
-into an amplifier: 608 bits of attacker traffic buys $2N$ server hash
-evaluations.
-
-\subsection{Measurement}
-
-Table~\ref{tab:scalability} and Fig.~\ref{fig:scalability} give server time for
-one login against $N$, from 1 to 10{,}000 registered users. The cost of a forged
-login fits $7.13\,\mu\mathrm{s} \times N$ with $R^2 = 0.99993$; at
-$N = 10{,}000$ it is 71.1\,ms, against the constant 0.0222\,ms that Table~V
-charges. A genuine login averages 35.6\,ms at the same $N$. The
-pseudonym-indexed variant of Section~\ref{sec:repaired} resolves the record in
-one lookup and is flat in $N$, with a fitted slope of
-$-5.3 \times 10^{-7}$\,ms per record, which is zero to within measurement noise.
-
-Because this is a single-machine measurement, we also restate it in the
-original's own units, where it does not depend on our hardware at all. The scan
-performs two hash evaluations per record, and Table~IV of~\cite{chen2026avatar}
-puts a server-side hash at $0.0037$\,ms. The server's login cost is therefore
-$2 \times 0.0037 \times N$ milliseconds: 7.4\,ms at $N = 1000$ and 74\,ms at
-$N = 10{,}000$, against a claimed $6T_h = 0.0222$\,ms. Expressed as a denial of
-service, one core serves 13.5 forged logins per second at $N = 10{,}000$, so
-8.2\,kbps of attacker traffic saturates it and a 1\,Mbps flow occupies 122
-cores.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\textwidth]{fig7_scalability.png}
-\caption{Server time for one login against the number of registered users, log
-axes. The published scheme scans; the three scan curves (first record, average,
-last record) are linear in $N$ and the forged-login curve coincides with the
-worst case, because a forged message matches nothing. The pseudonym-indexed
-variant of Section~\ref{sec:repaired} is flat. The horizontal line is the
-constant $6T_h$ that Table~V of~\cite{chen2026avatar} charges.}
-\label{fig:scalability}
-\end{figure}
-
-\input{tables/tbl_scalability}
-
-\subsection{The Repair}
-
-Section~\ref{sec:repaired} gives $MSG_1$ a one-time pseudonym $P$ that the
-server can index on, ratcheted after each successful session as
-$P^{(k+1)} = h(P^{(k)} \| SK)$. The server retains both the current and the next
-pseudonym, so a client whose $MSG_2$ was lost and which therefore retries with
-the old value is still found. Unlinkability is preserved: each $P$ is a fresh
-pseudorandom value used once, and the identity it resolves to is one the server
-recovers in the published protocol anyway. The cost is 160 bits on the user side
-of Table~VI and one hash per side, and the measured result is the flat curve
-already described.
 
 % =====================================================================
-\section{The Biometric Key Entropy in Theorem~1}\label{sec:entropy}
+\section{The Biometric Key Entropy in Theorem~1}\label{sec:ent}
 
-\subsection{Where the Bound Bites}
+The term $q_s / (2^{lb-1}|D|)$ prices off-line guessing against a stolen device,
+which stores $HRID_i$, $HD_1$ and $UG_i$: an adversary who reads them guesses a
+pair $(PW_i, r_i)$, derives $RID_i$ and $D_1$, and checks against the verifier
+at two hashes per candidate, so the whole of the work is $2^{lb}|D|$.
 
-Theorem~1 of~\cite{chen2026avatar} bounds the adversary's advantage against
-session-key secrecy by a sum containing $q_s / (2^{lb-1}|D|)$, with $lb$ defined
-as the bit length of the biometric key $r_i$. The term prices off-line guessing
-against a stolen device. The device stores
-$HRID_i = RID_i \oplus h(ID_i \| PW_i \| r_i)$, the masked $HD_1$ and the
-verifier $UG_i$; an adversary who reads them guesses a pair $(PW_i, r_i)$,
-derives $RID_i$ and $D_1$ from the first two values and checks the result
-against the third, at two hash evaluations per candidate. The whole of the
-adversary's work is therefore $2^{lb}|D|$, and $lb$ carries it.
-
-\subsection{Length Is Not Entropy}
-
-This is the finding, and it concerns the bound rather than any particular
-instantiation. The paper leaves the fuzzy extractor abstract, citing only the
-$\mathrm{Gen}/\mathrm{Rep}$ interface of~\cite{dodis2008fuzzy}. A face modality
-has to be handled by a code-offset construction over
+The paper leaves the fuzzy extractor abstract, citing only the
+$\mathrm{Gen}/\mathrm{Rep}$ interface of~\cite{dodis2008fuzzy}, but a face
+modality must be handled by a code-offset construction over
 bits~\cite{juels1999fuzzy}, for which the standard bound is
-\begin{equation}
-\tilde{H}_\infty(w \mid s) \;\ge\; H_\infty(w) - (n - k),
-\label{eq:sketch}
-\end{equation}
-where $w$ is the $n$-bit quantised biometric, $s$ the helper data and $k$ the
-dimension of the code.
-
-The direction of~(\ref{eq:sketch}) matters and is easy to misread. It is a
-\emph{guarantee}, not a ceiling: the conditional min-entropy may be higher. It
-is nonetheless the quantity a proof must use, because a security argument can
-rest only on entropy it can bound, and Theorem~1's $lb$ is such a quantity.
-Everything below therefore concerns the \emph{provable} $lb$, and says so. The
-true ceiling is a separate quantity and equals $k$, since the helper data
-confines $w$ to a coset of size $2^k$.
+$\tilde{H}_\infty(w \mid s) \ge H_\infty(w) - (n - k)$, with $w$ the $n$-bit
+quantised biometric, $s$ the helper data and $k$ the code dimension. That
+inequality is a \emph{guarantee}, not a ceiling --- the conditional min-entropy
+may be higher --- but it is the quantity a proof must use, since a security
+argument can rest only on entropy it can bound. Everything below therefore
+concerns the \emph{provable} $lb$; the true ceiling is $k$, since $s$ confines
+$w$ to a coset of size $2^k$.
 
 \begin{proposition}\label{prop:lb}
 Let $h$ be the per-bit min-entropy of the $n$ quantised biometric bits and $p$
 their bit error rate between enrolment and a later reading. For a code-offset
 sketch over an $[n,k,2t{+}1]$ code,
-\begin{equation}
-lb_{\mathrm{prov}} \;=\; \min\{\, nh - (n-k),\; k \,\},
-\end{equation}
-which is positive only if $H_2(p) < h$ and is at best approximately
-$n\,(h - H_2(p))$ as $n$ grows, where $H_2$ is the binary entropy function.
+$lb_{\mathrm{prov}} = \min\{\, nh - (n-k),\; k \,\}$, which is positive only if
+$H_2(p) < h$ and is at best approximately $n(h - H_2(p))$ as $n$ grows.
 \end{proposition}
 
-The consequence is that $lb$ is set by the modality's bit budget $n$ and its
-error rate, both of which lie entirely outside the protocol. No choice made
-inside the scheme can raise it.
+So $lb$ is set by the modality's bit budget and error rate, both outside the
+protocol. The bound is not new~\cite{dodis2007survey}; the finite-length
+instantiation is, and at $n = 63$ the best BCH code reaches 15 bits against the
+44 the asymptotic form promises --- the gap the $o(n)$ term hides. Nor does this
+make faces unusable: a real face may yield a usable key, but a code-offset
+construction at these parameters cannot prove it.
 
-Two things are \emph{not} being claimed. First, this is not a new bound.
-Dodis et al.~\cite{dodis2007survey} already give the code-offset loss as $n-k$
-and, for random errors, an entropy loss of $nH_2(p) - o(n)$, which is the
-asymptotic ceiling above. What is new is the finite-length instantiation: at
-$n = 63$ the best BCH code reaches 15 bits where the asymptotic form promises 44,
-and that gap is exactly what the $o(n)$ term hides. Second, this is not a claim
-that faces are unusable. A real face may well yield a usable key; a code-offset
-construction at these parameters cannot \emph{prove} that it does.
-Keller et al.~\cite{keller2021fuzzycommitments} reach the same place from the
-empirical direction.
-
-\subsection{What That Gives for a Face}
-
-Table~\ref{tab:key-entropy} and Fig.~\ref{fig:keyentropy} instantiate
-Proposition~\ref{prop:lb} for the camera path of Section~\ref{sec:impl}. The
-configured BCH$(63,16)$ code pins down $n - k = 47$ bits of information about
-$w$, so its guarantee is vacuous as soon as the face bits carry less than
-$h = 0.746$ bits of min-entropy each. That threshold is a property of the code
-alone and needs no measurement. With the per-bit entropy of our population it
-gives a provable $lb$ of 15 bits, against which Theorem~1's off-line guessing
-term is $2^{15}|D|$: for $|D| = 10^6$ that is $2^{34.9}$ candidates, or 1.1
-minutes at $10^9$ hash evaluations per second. The Reed--Solomon path used for
-the simulated biometric reaches 96 bits and is not the constraint.
+\paragraph{Instantiated for a face.}
+The configured BCH$(63,16)$ code pins down $n - k = 47$ bits of information
+about $w$, so its guarantee is vacuous once the face bits carry less than
+$h = 0.746$ bits each --- a property of the code alone. With the per-bit entropy
+of our population this gives a provable $lb$ of 15 bits, making the off-line
+term $2^{15}|D|$: for $|D| = 10^6$, $2^{34.9}$ candidates, or 1.1 minutes at
+$10^9$ hashes per second. The Reed--Solomon path used for the simulated
+biometric reaches 96 bits and is not the constraint.
 
 \paragraph{A measured error rate.}
-The bit error rate $p$ was measured rather than assumed. Enrolment fixed 63 bit
-positions and their values from one capture; four later genuine captures, taken
-on two occasions in different rooms and lighting between 1.8 and 2.4 hours
-afterwards, flipped 8, 8, 11 and 12 of those bits, giving $p = 0.155$ over 252
-bit comparisons and $H_2(p) = 0.622$. One of the four probes exceeded the
-configured code's 11-bit correction budget, against a binomial prediction of
-$0.26$ --- an observed false rejection rather than a projected one. Two caveats
-belong in the body rather than a footnote. The sample is one subject on two
-occasions, so this is indicative and not a corpus figure; and every probe was
-taken within 2.4 hours of enrolment, whereas cross-day and cross-illumination
-variation is the dominant source of drift. Both push the true value up, so
-$p = 0.155$ should be read as a lower bound and the conclusions drawn from it
-are conservative. Consistently, the second occasion, further from enrolment and
-in a different room, drifted more than the first ($0.183$ against $0.127$).
+Enrolment fixed 63 bit positions and their values from one capture; four later
+genuine captures, on two occasions in different rooms and lighting 1.8 to 2.4
+hours afterwards, flipped 8, 8, 11 and 12 of them, giving $p = 0.155$ over 252
+comparisons and $H_2(p) = 0.622$, with one probe exceeding the code's 11-bit
+budget against a binomial prediction of $0.26$. One subject on two occasions
+makes this indicative rather than a corpus measurement, and no probe is a day
+old, whereas cross-day variation dominates real drift --- both of which push
+the true value upward, so $p = 0.155$ is a lower bound and the conclusions
+drawn are conservative. The later occasion did drift more than the first,
+$0.183$ against $0.127$.
 
-\paragraph{The consequence at $n = 63$.}
-At the measured rate no length-63 BCH code achieves both a usable false
-rejection rate and a positive provable lower bound. The configured
-BCH$(63,16)$ retains $lb = 15$ bits but rejects 26\% of genuine logins; the only
-length-63 code meeting a $10^{-3}$ rejection target has $k = 1$ and therefore
-$lb = 0$. The two requirements are reconciled only by lengthening the code:
-$n = 255$ buys 8 provable bits at a $5 \times 10^{-4}$ rejection rate, and
-$n = 511$ buys 22.
+At that rate no length-63 BCH code achieves both a usable false rejection rate
+and a positive provable bound (Table~\ref{tab:key-entropy}). The configured BCH$(63,16)$ retains $lb = 15$ bits
+but rejects 26\% of genuine logins; the only length-63 code meeting a $10^{-3}$
+target has $k = 1$ and therefore $lb = 0$. The two requirements are reconciled
+only by lengthening the code: $n = 255$ buys 8 provable bits at a
+$5 \times 10^{-4}$ rejection rate, and $n = 511$ buys 22.
 
-\subsection{The Objection, Met}
-
-The one quantity a face corpus would fix is $h$, and ours is measured on a
-synthetic population of 3000 embeddings with independence assumed --- both of
-which make it an over-estimate. We state the sensitivity rather than defend the
-number. The provable $lb$ of the configured code falls from 16 bits at $h = 1$
-to 9.7 at $h = 0.90$, 3.4 at $h = 0.80$ and zero at $h = 0.746$. The synthetic
-figure, $h = 0.98$, is thus the most favourable end of the range, and every
-correction a real corpus could supply moves $h$ downward and the conclusion in
-the direction we have argued. The finding does not rest on the precision of
-$h$; it rests on the sign of its error.
-
-\subsection{The Lever}
-
-The only quantity that raises $lb$ is the bit budget $n$, which is a property of
-the biometric front end and not of the protocol. At $p = 0.05$, going from
-$n = 63$ to $n = 511$ takes the provable $lb$ from 15 bits to 193. The
-constraint is honest: $n$ is bounded by the embedding, and SFace supplies 128
-dimensions, so reaching 511 bits means taking several bits per dimension, which
-lowers $h$. What must be maximised is the product $n(h - H_2(p))$, and that
-argues for a higher-dimensional embedding rather than a finer quantiser on the
-one we have.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\textwidth]{fig8_key_entropy.png}
-\caption{Left: provable $lb$ against code length, for the best BCH code at each
-length meeting a $10^{-3}$ false rejection rate. Solid lines are achieved at
-finite length; dotted lines are the asymptotic ceiling $n(h - H_2(p))$, and the
-gap between them is what the $o(n)$ term of~\cite{dodis2007survey} hides. The
-heavy line is the measured error rate of Section~\ref{sec:entropy}; the circled
-point is the configured BCH$(63,16)$. Right: the cost of the off-line search
-that Theorem~1 prices at $2^{lb}|D|$, for $|D| = 10^6$.}
-\label{fig:keyentropy}
-\end{figure}
+\paragraph{Sensitivity and the lever.}
+The one quantity a face corpus would fix is $h$, and ours comes from a synthetic
+population of 3000 embeddings with independence assumed, both of which make it
+an over-estimate. The provable $lb$ falls from 16 bits at $h = 1$ to 9.7 at
+$h = 0.90$, 3.4 at $h = 0.80$ and zero at $h = 0.746$, so the synthetic
+$h = 0.98$ is the favourable end of the range and any correction moves the
+conclusion in the direction argued here: the finding rests on the sign of the
+error in $h$, not its precision. The only lever is $n$. At $p = 0.05$, moving
+from $n = 63$ to $n = 511$ raises the provable $lb$ from 15 bits to 193, but
+SFace supplies 128 dimensions and finer quantisation lowers $h$; what must be
+maximised is $n(h - H_2(p))$, which argues for a higher-dimensional embedding.
 
 \input{tables/tbl_key_entropy}
 
+
 % =====================================================================
-\section{A Repaired Variant}\label{sec:repaired}
+\section{A Repaired Variant}\label{sec:rep}
 
-The three findings have three repairs, stated as deltas on the original rather
-than as a new protocol. Registration, the blockchain anchoring and the
-avatar-to-avatar phase are unchanged except where noted.
+The three findings have three repairs, stated as deltas on the original.
+Registration, blockchain anchoring and the avatar-to-avatar phase are unchanged
+except where noted.
 
-\subsection{R1: Forward Secrecy}
-
-The per-session nonces become ephemeral Diffie--Hellman values rather than
-acquiring a companion: $x_4$ is replaced by the user's ephemeral point and $x_5$
-by the server's, and the shared secret enters the session key. Let $G$ be the
-P-256 base point. The user draws $r_u$, sets $R_u = r_u G$, and sends
+\paragraph{R1, forward secrecy.}
+The per-session nonces become ephemeral Diffie--Hellman values: with $G$ the
+P-256 base point the user draws $r_u$, sets $R_u = r_u G$, and sends
 \begin{align}
-MS_1' &= (avt_i \,\|\, R_u) \oplus H(RID_i \,\|\, D_1 \,\|\, T_1),\\
-MS_2' &= h(RID_i \,\|\, D_1 \,\|\, avt_i \,\|\, R_u \,\|\, T_1),
+MS_1' &= (avt_i \| R_u) \oplus H(RID_i \| D_1 \| T_1), &
+MS_2' &= h(RID_i \| D_1 \| avt_i \| R_u \| T_1),
 \end{align}
-where $H$ denotes the counter-mode expansion of R3 below. The server validates
-$R_u$, draws $r_s$, sets $R_s = r_s G$ and $D_2 = h(avt_i \| SID_j \| R_s)$, and
-replies
-\begin{align}
-MS_3' &= (D_2 \,\|\, R_s) \oplus H(avt_i \,\|\, D_1 \,\|\, T_2),\\
-MS_4' &= h(D_2 \,\|\, R_s \,\|\, D_1 \,\|\, SK' \,\|\, T_2),
-\end{align}
-and both sides compute, with $Z = r_u R_s = r_s R_u$,
+where $H$ is the counter-mode expansion of R3. The server validates $R_u$, draws
+$r_s$, sets $R_s = r_s G$ and $D_2 = h(avt_i \| SID_j \| R_s)$, and replies with
+$MS_3' = (D_2 \| R_s) \oplus H(avt_i \| D_1 \| T_2)$ and
+$MS_4' = h(D_2 \| R_s \| D_1 \| SK' \| T_2)$. Both sides compute, with
+$Z = r_u R_s = r_s R_u$,
 \begin{equation}
-SK' = h(avt_i \,\|\, R_u \,\|\, D_2 \,\|\, R_s \,\|\, SID_j \,\|\, D_1 \,\|\, Z).
+SK' = h(avt_i \| R_u \| D_2 \| R_s \| SID_j \| D_1 \| Z).
 \label{eq:sk2}
 \end{equation}
 The ephemeral scalars are erased before the response is sent, so no value that
-outlives the request determines $SK'$. The cost is $2T_m$ per side, and 160 bits
-on each of $MS_1$ and $MS_3$, a point being 320 bits in the size model where a
-nonce is 160.
+outlives the request determines $SK'$. Cost: $2T_m$ per side, and 160 bits on
+each of $MS_1$ and $MS_3$, a point being 320 bits where a nonce is 160.
 
-\subsection{R2: Indexable Login}
+\paragraph{R2, indexable login.} The login message gains a one-time pseudonym
+$P$, initialised as $h(RID_i \| D_1 \| 0)$ and ratcheted as $P^{(k+1)} =
+h(P^{(k)} \| SK')$. The server indexes by $P$
+and keeps both the current and next value, so a client that lost its $MSG_2$
+and retries with the old pseudonym is still resolved. Each $P$ is a fresh
+pseudorandom value used once, resolving to an identity the server recovers
+anyway, so unlinkability is unaffected. Cost: $1T_h$ per side, 160 bits user
+to server.
 
-The login message gains a one-time pseudonym $P$. It is initialised at
-registration as $h(RID_i \| D_1 \| 0)$ and ratcheted after each successful
-session as $P^{(k+1)} = h(P^{(k)} \| SK')$. The server indexes its store by $P$ and retains
-both the current and the next value, so a client that lost its $MSG_2$ and
-retries with the old pseudonym is still resolved. Unlinkability is unaffected:
-each $P$ is a fresh pseudorandom value, used once, resolving to an identity the
-server recovers in the published protocol anyway. The cost is
-$1T_h$ per side and 160 bits from user to server.
+\paragraph{R3, mask coverage.}
+The single-digest mask becomes $H(x) = h(x\|1) \| h(x\|2) \| \cdots$,
+truncated to the payload length, covering the exposed bits for one extra hash
+per side and nothing on the wire. The registration-side key derivation also
+binds a public per-enrolment salt, $r_i = h(w \| \mathit{salt})$, restoring
+key separation between enrolments at no login cost.
 
-\subsection{R3: Mask Coverage}
+\paragraph{Security argument.}
+$GM_0$--$GM_2$ are unchanged: the repaired $MSG_1$ carries the same field count
+with $R_u$ where $x_4$ stood, leaving the collision terms untouched, and the
+off-line guessing term arises from the device's stored values, which R1 and R2
+do not alter --- Section~\ref{sec:ent} changes the value of $lb$ inside that
+term, not the term. $GM_3$ moves: where the published proof reduces the
+indistinguishability of $SK$ to the adversary not holding $D_1$, (\ref{eq:sk2})
+takes $Z$ as a further input, so the reduction goes to the computational
+Diffie--Hellman assumption and the term becomes
+$\mathrm{Adv}^{\mathrm{CDH}}$. We do not restate the bound in full.
 
-The single-digest mask of $MS_1$ and $MS_3$ becomes a counter-mode expansion,
-$H(x) = h(x \| 1) \| h(x \| 2) \| \cdots$, truncated to the payload length. This
-covers the 64 and 160 exposed bits of Section~\ref{sec:masking} at a cost of one
-additional hash evaluation per side and nothing on the wire.
+\paragraph{Cost.}
+Accumulated in the original's units, login
+goes from $8T_h + T_f$ and $6T_h$ to $10T_h + 2T_m + T_f$ and $8T_h + 2T_m$, and
+from 1312 to 1792 bits, or 76.50\,ms against 21.08\,ms in Table~IV's timings.
+The repaired scheme remains the cheapest of the six in computation, 25.2\% below
+Patwe and Mane~\cite{patwe2024metaverse} at 102.25\,ms, the remaining four
+spanning 119.21 to 202.33\,ms; in communication it moves from first to fourth.
+Login energy on the three device profiles of Table~VII rises from 22.70 to
+56.34\,mJ, 11.94 to 29.63 and 33.68 to 83.63, in each case still below the
+cheapest compared scheme (67.32, 35.41, 99.92). Memory is where it loses: 3008
+to 3648 bits in total, the most of the six.
 
-Alongside these, the registration-side key derivation is changed to bind a
-public per-enrolment salt, $r_i = h(w \| \mathit{salt})$ rather than a function
-of the codeword alone, which restores key separation between enrolments of the
-same user. This costs no login operation and no login traffic.
+Measured, the picture differs sharply. Timing both paths in one process, the
+published login takes 0.054\,ms and the repaired one 0.281\,ms: the repairs cost
+\textbf{0.23\,ms} against 55.42\,ms projected from Table~IV, a factor of 245.
+The gap is one primitive. Table~IV puts a point multiplication at 15.6\,ms on
+the device and 12.1\,ms on the server, where a current library takes 0.059\,ms
+and even a textbook double-and-add in Python takes 6.40\,ms. This does not make
+the published measurements wrong; it makes the trade-off they imply sensitive to
+the elliptic-curve implementation, and with a current library the property the
+scheme gives up costs a quarter of a millisecond.
 
-\subsection{Security Argument}
 
-We do not restate Theorem~1. What follows is a statement of which of its game
-hops move, which is what a reader needs in order to judge the repair, and we are
-explicit that it is not a full re-proof.
-
-$GM_0$ and $GM_1$ are unchanged. The first is the coin flip; the second
-introduces the Hash and Send oracles, and the repaired $MSG_1$ carries the same
-field count with $R_u$ where $x_4$ stood, so the collision terms
-$q_h^2 / 2|\mathcal{H}|$ and $q_s / 2|\mathcal{H}|$ are untouched. $GM_2$ is
-also unchanged: the off-line guessing term $q_s / (2^{lb-1}|D|)$ arises from the
-values stored on the device, which R1 and R2 do not alter. What
-Section~\ref{sec:entropy} changes is the value of $lb$ inside that term, not the
-shape of the term --- the improvement available there is a parameter choice, not
-a new game. $GM_3$ is the hop that moves. Where the published proof reduces the
-indistinguishability of $SK$ to the adversary not holding $D_1$,
-equation~(\ref{eq:sk2}) takes $Z$ as a further input, so the reduction goes
-instead to the computational Diffie--Hellman assumption on the curve and the
-term becomes $\mathrm{Adv}^{\mathrm{CDH}}$. That is also why the forward-secrecy
-rows of Table~\ref{tab:symbolic} move: with an ephemeral scalar that survives
-nowhere, the long-term values no longer determine the session key.
-
-What is not reproved: the bound is not restated in full, a treatment in a
-composable model~\cite{canetti2002universally} is out of scope, and the
-symbolic analysis of Section~\ref{sec:evaluation} is what we offer in place of
-both.
-
-\subsection{Cost, Derived}
-
-Table~\ref{tab:repaired} accumulates the three repairs in the original's own
-units. Login goes from $8T_h + T_f$ and $6T_h$ to $10T_h + 2T_m + T_f$ and
-$8T_h + 2T_m$, and from 1312 to 1792 bits. In the timings of Table~IV
-of~\cite{chen2026avatar} this is 76.50\,ms against 21.08\,ms.
-
-The comparison that matters is with the schemes the original was measured
-against, and it survives. The repaired scheme is still the cheapest of the six
-in computation, 25.2\% below the next cheapest (76.50\,ms against 102.25\,ms for
-Patwe and Mane~\cite{patwe2024metaverse}), and it remains below Kim et
-al.~\cite{kim2023did} at 119.21, Son et al.~\cite{son2022digitaltwin} at 121.07,
-Ryu et al.~\cite{ryu2022metaverse} at 123.20 and Li et
-al.~\cite{li2022mutualauth} at 202.33. In communication it moves from first to
-fourth of six, at 1792 bits against 1440, 1504 and 1600 for the three cheapest.
-This is a positive result about the original design, and we state it as one: the
-architecture absorbs forward secrecy, an indexable login and full mask coverage
-and still comes out ahead on computation.
-
-\input{tables/tbl_repaired}
-
-\subsection{Energy and Memory}
-
-Tables~VIII and~IX of the original report two further dimensions, and a reader
-will look for both. On the three device profiles of Table~VII, login energy
-rises from 22.70 to 56.34\,mJ on E1, from 11.94 to 29.63\,mJ on E2 and from
-33.68 to 83.63\,mJ on E3 --- in every case still below the cheapest of the
-compared set, which is Son et al.\ at 67.32, 35.41 and 99.92\,mJ respectively.
-Memory is where the repair loses. The user side grows from 1344 to 1472 bits for
-the enrolment salt, the server side from 1088 to 1600 bits for the two
-pseudonyms, the blockchain is unchanged at 576, and the total goes from 3008 to
-3648 bits. That makes the repaired scheme the most storage-hungry of the six,
-above Son et al.\ at 2944, Patwe and Mane at 3136 and Li et al.\ at 3392. We
-report it because a table that gives all four dimensions is worth more than one
-that gives the three flattering ones: the repair wins on computation and energy
-and loses on storage.
-
-\subsection{Cost, Measured}
-
-The derived figures inherit Table~IV's timings, and those turn out to carry the
-whole of the apparent cost. Timing both login paths in one process on the
-machine of Section~\ref{sec:impl}, the published login takes 0.054\,ms and the
-repaired one 0.281\,ms, so the three repairs together cost \textbf{0.23\,ms},
-against 55.42\,ms projected from Table~IV --- a factor of 245.
-
-The entire gap is one primitive. Table~IV puts a point multiplication at
-15.6\,ms on the user device and 12.1\,ms on the server, where a current library
-performs one in 0.059\,ms; even a textbook double-and-add written in pure Python
-takes 6.40\,ms here, which is still faster than the published figure. We are
-careful about what this does and does not say. It does not say the published
-measurements are wrong --- they may well reflect the hardware and library used.
-It says that the trade-off they imply is extremely sensitive to the
-elliptic-curve implementation, and that with a current library the property the
-scheme gives up can be bought back for a quarter of a millisecond.
-
-\subsection{What the Repair Itself Introduces}
-
-Three things, stated before a reviewer states them. First, the peer's point must
-be validated or R1 introduces an invalid-curve attack of its own; the
-implementation checks that $R_u$ lies on the curve and is not the point at
-infinity, and Table~\ref{tab:attacks} tests this with an off-curve $R_u$.
-Second, a client whose $MSG_2$ was lost reuses its pseudonym, which links that
-retry to the attempt before it --- and to nothing else, since the pseudonym has
-never appeared in any earlier session. Third, concurrent logins by one user
-re-base the ratchet on whichever session completes last; the two-value window
-absorbs this, but a user with many simultaneous devices would need a wider one.
+Three costs come with the repair. The peer's point must be validated or R1
+admits an invalid-curve attack, so the implementation checks that $R_u$ is on
+the curve and not the point at infinity; a client whose $MSG_2$ was lost reuses
+its pseudonym, linking that retry to the attempt before it and nothing else; and
+concurrent logins re-base the ratchet on whichever finishes last, which the
+two-value window absorbs but many simultaneous devices would not.
 
 % =====================================================================
-\section{Security Evaluation}\label{sec:evaluation}
+\section{Security Evaluation}\label{sec:eval}
 
-Three artefacts, in an order that is itself the argument: what was checked, what
-a running system does, and what a symbolic adversary can derive.
+\paragraph{Coverage.}
+Each of the eleven security claims of Section~V-B was set against the run that
+tested it: nine are upheld, six without qualification and three with one.
+Claim~5 holds but not for the reason given, since $D_2$ follows from $x_5$ and
+$avt_i$ is public, so $D_1$ alone stops the derivation; claim~2 holds for
+login but not for the interaction notification. The two that fail are claim~4,
+off-line password guessing, at the $lb$ of Section~\ref{sec:ent}, and claim~6,
+perfect forward security.
 
-\subsection{Coverage}
-
-Table~\ref{tab:claims} sets each of the eleven security claims of Section~V-B
-of~\cite{chen2026avatar} against the run that tested it. \emph{Nine of the
-eleven are upheld}, six without qualification and three with one; two do not
-hold. We lead with that number deliberately. An analysis that checked
-everything and found two problems is a different object from one that went
-looking for two problems, and the difference is visible only if the checking is
-reported.
-
-Claim~5, resistance to ephemeral secret leakage, deserves a sentence because the
-conclusion is right and the reason given is not. $D_2$ follows from $x_5$ and
-$avt_i$ is public, so the published justification does not separate the
-adversary from $D_2$; what actually stops the derivation is $D_1$, which is not
-an ephemeral value. The two that do not hold are claim~4, off-line password
-guessing, which Theorem~1 prices at $2^{lb}|D|$ with the $lb$ of
-Section~\ref{sec:entropy}, and claim~6, perfect forward security, which is
-Section~\ref{sec:forwardsecrecy}.
-
-\subsection{Executed}
-
-Table~\ref{tab:attacks} reports 33 tests, with every login attack run twice ---
+\paragraph{Executed.}
+33 tests were run, every login attack twice ---
 once against the published path and once against the repaired one, on the same
-server in the same process, so that the two columns differ only in the protocol.
+server in the same process. Rejected in both versions: a replayed $MSG_1$ and
+stale or future timestamps, by the replay cache and the freshness window; an
+$MSG_1$ fabricated from random strings and one built from a known $avt_i$, by
+the $MS_2$ check, which needs $RID_i$ and $D_1$; flipped bits in $MS_1$,
+$MS_2$ and $MS_4$ and an altered $T_1$, by the integrity checks; duplicate
+registration and re-registration of an anchored $HID_i$; three malformed
+notifications and an unauthenticated probe; and a deepfake at 1\% relative
+error against $FI_i$. The repaired path also rejects an off-curve $R_u$ and an
+unknown pseudonym. Exactly one
+outcome differs between the two versions: with the record $SS_j$ stores and a
+recorded transcript, the published path yields the past session key and the
+repaired path does not. Two further tests are properties rather than attacks ---
+session keys differ across logins, and no field of $MSG_1$ repeats.
 
-What held, in both versions: a replayed $MSG_1$ (rejected by the replay cache),
-one with a stale and one with a future $T_1$ (the freshness window), an $MSG_1$
-fabricated from random strings and one built from a known $avt_i$ (the $MS_2$
-check, which needs $RID_i$ and $D_1$), a single flipped bit in $MS_1$, in $MS_2$
-and in $MS_4$ (the integrity checks on each side), an altered $T_1$ with $MS_1$
-and $MS_2$ untouched (the timestamp is bound into both), a second identity under
-a taken avatar name and a re-registration of an anchored $HID_i$ (the
-registration checks), three malformed interaction notifications and an
-unauthenticated probe of two avatars (Section~\ref{sec:oracle}), and a deepfake
-at 1\% relative error against $FI_i$. The repaired path additionally rejects an
-$MSG_1$ carrying an off-curve $R_u$ and one carrying an unknown pseudonym.
+\paragraph{Symbolic.}
+A Dolev--Yao deduction closure over one recorded session was computed for six
+adversary classes against both protocols, with ten rule-level controls
+passing. Under the published protocol a scenario-server breach, a device
+breach and the full long-term set each recover $SK$; under the repaired
+protocol none does, while both still fall to a control adversary holding the
+long-term values \emph{and} the session randomness. The mask is modelled as
+covering its whole payload, which is more than the real one does and so
+favours the published protocol, which falls anyway. This is not a general
+verifier: unbounded sessions and injective agreement are out of reach, and a
+ProVerif or AVISPA model would add both.
 
-What did not: the forward-secrecy row, which is the finding of
-Section~\ref{sec:forwardsecrecy} and which we do not argue twice here. That row
-is also the one that differs between the two columns --- with the record $SS_j$
-stores and a recorded transcript, the published path yields the past session key
-and the repaired path does not. The two remaining accepted rows are properties
-rather than attacks: session keys differ across two logins by one user, and no
-field of $MSG_1$ repeats across sessions.
-
-\input{tables/tbl_claims}
-
-\input{tables/tbl_attacks}
-
-\subsection{Symbolic}
-
-Table~\ref{tab:symbolic} reports a Dolev--Yao deduction closure over the terms
-of one recorded session, for six adversaries against both protocols. The
-instrument fits the question: forward secrecy for a single recorded session is a
-reachability question over finitely many terms, so the closure can be computed
-exactly rather than approximated, and the rule set is complete for the algebra
-of hashing, XOR and concatenation that the protocol uses. Ten rule-level
-controls pass.
-
-Three modelling choices will be tested by a careful reader, so we state them.
-The mask is modelled as covering its whole payload, which is \emph{more} than
-the real one does (Section~\ref{sec:masking}) and therefore favours the
-published protocol --- which falls anyway. XOR is modelled with self-inversion
-only, which loses nothing here, because the two masks of a session are keyed
-differently and both take a timestamp. And A6 is a control rather than a result:
-an adversary holding both the long-term values and the session randomness must
-break either protocol, and the run asserts that it does. The repaired protocol
-resists A3, A4 and A5 --- server breach, device breach and every long-term value
---- while still, correctly, falling to A6.
-
-This is not a general verifier. Unbounded sessions and injective agreement are
-out of its reach, and a ProVerif or AVISPA model would add both.
-
-\input{tables/tbl_symbolic}
 
 % =====================================================================
-\section{Discussion}\label{sec:discussion}
+\section{Discussion}\label{sec:disc}
 
-\subsection{Results}
+\paragraph{A gap we name but do not treat.}
+$FI_i = h(Img_i \| x_3)$ is a hash, so the avatar check admits no tolerance,
+while $Img_i$ is specified only as the rendered visual appearance: whatever
+map produces it carries the entire error budget, and the precision that
+rejects a reconstruction also rejects a legitimate re-render, permanently,
+since $FI_i$ is fixed at registration. Sweeping that quantiser over 2000
+trials at six resolutions, we found none that both rejects an adversary
+reconstructing the parameters to $10^{-4}$ relative error and accepts a re-
+render one step away at $10^{-3}$: at 6 bits the adversary is accepted 93.8\%
+of the time, at 12 bits only 0.9\% but the legitimate re-render is then always
+rejected. There is no window, only a crossover, and the predecessor
+scheme~\cite{zhang2024antidisguise} shares the exact-match structure.
 
-The positive result comes first, because it is the one with the longest reach:
-the architecture survives all three repairs. A scheme built on a first-image
-commitment, a fuzzy-extractor-protected device store and an identifier-free
-login can be given forward secrecy, a constant-time server and full mask
-coverage, and still cost less than every scheme it was compared against. The
-design idea is sound; three of its instantiation details were not.
+\paragraph{Threats to validity.}
+The per-bit min-entropy $h$ is synthetic and $p$ comes from one subject over
+two occasions within 2.4 hours; both errors run in the direction that favours
+the conclusions drawn, which is why the sensitivity of each is reported above.
+All timings are single-machine, which is why every headline figure is also
+given in Table~IV's units. The tolerant commitment is analysed, not
+implemented, and we do not establish whether the compared schemes also scan,
+so the comparison is of published costs.
 
-Perfect forward security was claimed and does not hold, because a login that
-performs no public-key operation cannot have it and the specification stores in
-the clear the values from which past keys follow. An ephemeral Diffie--Hellman
-exchange restores it for $2T_m$ and 320 bits, or 0.23\,ms as measured. Server
-cost was claimed constant and is linear, because an identifier-free message
-cannot be indexed; at $N = 10{,}000$ a forged login costs 74\,ms in the paper's
-own units against a claimed 0.0222. A pseudonym ratchet restores the constant
-for one hash and 160 bits. And Theorem~1's $lb$ is a bit length where the proof
-needs an entropy; for a face at the measured error rate of 0.155 the provable
-value is 15 bits, which prices the off-line search at 1.1 minutes rather than
-the intended infeasibility. That one is not repaired by protocol surgery: it
-needs a larger bit budget from the biometric front end.
-
-\subsection{A Gap We Name but Do Not Treat}
-
-$FI_i = h(Img_i \| x_3)$ is a hash, so the avatar check admits no tolerance
-whatever, and the specification describes $Img_i$ only as the avatar's rendered
-visual appearance. Whatever map produces it therefore carries the entire error
-budget, and the same precision that rejects a reconstruction rejects a
-legitimate re-render --- permanently, since $FI_i$ was fixed at registration and
-cannot be reissued without re-registering the avatar.
-
-We swept the quantiser that would produce $Img_i$ over 2000 trials at six
-resolutions from 6 to 16 bits per parameter, asking for a resolution that both
-rejects an adversary who reconstructs the avatar's continuous parameters to
-$10^{-4}$ relative error and accepts a legitimate re-render landing one step
-away at $10^{-3}$. No resolution does (Fig.~\ref{fig:commitment}). At 6 bits the
-adversary is accepted 93.8\% of the time; at 12 bits the adversary is down to
-0.9\% but the legitimate re-render is rejected 100\% of the time; the configured
-16 bits reject both. There is no window, only a crossover. The predecessor
-scheme~\cite{zhang2024antidisguise} has the same exact-match structure, so this
-is a property of the line of work rather than of one paper. Giving the
-appearance the error-tolerant encoding that the scheme already gives the
-biometric is the obvious direction, and we leave it to future work because it
-requires a specification of $Img_i$ that neither paper provides.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.78\textwidth]{fig9_commitment.png}
-\caption{Match rate of the first-image commitment against relative render error,
-for six quantiser resolutions over 2000 trials. A workable commitment needs a
-curve that is high at the re-render error and low at the adversary's
-reconstruction error. Every curve falls from one to zero over roughly a decade,
-so no resolution separates the two: the check is exact, and exactness is the
-problem.}
-\label{fig:commitment}
-\end{figure}
-
-\subsection{Threats to Validity}
-
-Four, stated by us rather than by a reader. The per-bit min-entropy $h$ is
-measured on a synthetic population with independence assumed, which makes it an
-over-estimate; the direction of that error favours the conclusion we draw, which
-is why Section~\ref{sec:entropy} reports the sensitivity rather than defending
-the number. The bit error rate $p$ is measured on one subject over two
-occasions within 2.4 hours, which makes it indicative and, for the same reasons,
-a lower bound. All timings are single-machine, which is why every headline
-number is also restated in Table~IV's own units. And the tolerant
-commitment sketched in Section~9.2 is analysed, not implemented; nor do we establish
-whether the compared schemes also require a linear scan, so the comparison in
-Section~\ref{sec:repaired} is of published costs and not of re-implementations.
-
-\subsection{Generality}
-
-The pattern is not specific to this scheme. A security argument parameterised by
-a quantity that only an instantiation fixes, and a cost comparison that omits
-the operation a claimed property requires, are two failure modes that any
-protocol in this family can exhibit, and both are cheap to check: read the cost
-table for the absence of a public-key operation, and read the theorem for a
-symbol that no part of the protocol determines. The same two checks apply
-directly to~\cite{ryu2022metaverse,kim2023did,patwe2024metaverse}.
 
 % =====================================================================
-\section{Conclusion}\label{sec:conclusion}
+\section{Conclusion}
 
-We implemented all four phases of a first-image-commitment avatar
-authentication scheme, including a camera biometric path, and found that the
-three quantities its analysis leaves free each change a stated result once
-fixed. Perfect forward security does not hold --- one server record and one
-recorded transcript yield a past session key --- because the login performs no
-public-key operation. Server cost is linear in the user base rather than
-constant, at 74\,ms per forged login at $N = 10{,}000$ in the original's own
-timing units, because an identifier-free message cannot be indexed. And
-Theorem~1's $lb$ is a bit length where the proof requires an entropy: for a face
-modality at a measured bit error rate of 0.155, the provable value is about 15
-bits. A repaired variant with ephemeral Diffie--Hellman, a pseudonym ratchet and
-counter-mode mask expansion restores every claimed property, costs 0.23\,ms more
-per login as measured, and remains 25\% cheaper in computation than the cheapest
-scheme in the original's comparison. Two next steps follow directly: a face
-corpus large enough to fix $h$ empirically, and an error-tolerant encoding of
-the avatar's appearance so that the first-image commitment admits the same
-tolerance the scheme already grants the biometric.
-
-\subsubsection{Acknowledgements.}
-The authors thank the Department of Information Technology, NITK Surathkal.
-
-\subsubsection{Availability.}
-The implementation, the benchmark scripts and the raw JSON measurements behind
-every table and figure in this paper are available from the authors.
+Instantiating a first-image-commitment avatar authentication scheme showed
+that each of the three quantities its analysis leaves free changes a stated
+result once fixed: perfect forward security cannot hold for a login that
+performs no public-key operation over values the server stores in the clear;
+server cost is linear in the user base, at 74\,ms per forged login at $N =
+10{,}000$ in the original's units, because an identifier-free message cannot
+be indexed; and $lb$ is a bit length where the proof requires an entropy,
+worth about 15 provable bits for a face at a measured error rate of 0.155. A
+repaired variant with ephemeral Diffie--Hellman, a pseudonym ratchet and
+counter-mode mask expansion restores all three for 0.23\,ms per login and
+stays 25\% cheaper in computation than the cheapest compared scheme. Two steps
+follow: a face corpus large enough to fix $h$, and an error-tolerant encoding
+of the appearance.
 
 \bibliographystyle{splncs04}
 \bibliography{refs}
