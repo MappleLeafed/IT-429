@@ -56,6 +56,7 @@ Usage: python bench/key_entropy.py [--trials 400] [--faces 3000]
 """
 
 import argparse
+import json
 import math
 import os
 import sys
@@ -67,7 +68,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "core"))
 import galois
 
 from biometric_sim import generate_face_embedding
-from common import machine_info, save_json
+from common import RESULTS_DIR, machine_info, save_json
 from config import FACE_BCH_K, FACE_BITS
 from crypto_utils import FE_K, h
 
@@ -79,6 +80,30 @@ PASSWORD_DICTS = {"10^6": 10**6, "10^8": 10**8}
 # A candidate (PW_i, r_i) is checked with two hashes; 10^9 SHA-256/s is one commodity GPU.
 HASHES_PER_CANDIDATE = 2
 HASH_RATE = 10**9
+
+
+def measured_flip_rate():
+    """
+    p from eval/face_bits.py, if real captures have been recorded.
+
+    Until then the sweep runs on an assumed range, which the paper has to say. Once a
+    face has actually been captured twice, the measured rate joins the sweep and is
+    marked as the operating point.
+    """
+    path = os.path.join(RESULTS_DIR, "face_bits.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        rows = [r for r in json.load(f)["probes"] if r["kind"] == "genuine" and not r["simulated"]]
+    if not rows:
+        return None
+    p_hat = sum(r["flips"] for r in rows) / sum(r["bits"] for r in rows)
+    return {
+        "p": p_hat,
+        "probes": len(rows),
+        "subjects": len({r["subject"] for r in rows}),
+        "max_minutes_after_enrolment": max(r["seconds_after_enrolment"] for r in rows) / 60,
+    }
 
 
 def human_time(seconds):
@@ -254,11 +279,24 @@ def main():
 
     ent = bit_min_entropy(args.faces, FACE_BITS)
     hbit = ent["per_bit_min_entropy"]
+    measured = measured_flip_rate()
+    rates = sorted({*FLIP_RATES, round(measured["p"], 4)}) if measured else list(FLIP_RATES)
+    if measured:
+        print(
+            f"Measured bit flip rate from eval/face_bits.py: p = {measured['p']:.4f} "
+            f"over {measured['probes']} probes, {measured['subjects']} subject(s), "
+            f"up to {measured['max_minutes_after_enrolment']:.0f} min after enrolment"
+        )
+    else:
+        print(
+            "No real captures recorded yet (eval/face_bits.py); p is swept over an "
+            "assumed range,\nwhich the paper has to say."
+        )
     print(f"Per-bit min-entropy of the {FACE_BITS} kept bits, over {args.faces} embeddings: h = {hbit:.3f}")
     print(f"  ({ent['distinct_patterns']} distinct patterns; {ent['caveat']})")
 
     print(f"\nFeasibility: a provable positive lb needs H2(p) < h = {hbit:.3f}")
-    for p in FLIP_RATES:
+    for p in rates:
         ok = "provable" if h2(p) < hbit else "NOTHING PROVABLE at any code length"
         print(
             f"  p = {p:.2f}:  H2(p) = {h2(p):.3f}   {ok}"
@@ -272,7 +310,7 @@ def main():
         f"{'lb sketch':>10} {'lb (k)':>7} {'lb':>6} {'asympt.':>8}"
     )
     grid = []
-    for p in FLIP_RATES:
+    for p in rates:
         for n in CODE_LENGTHS:
             code = best_code(n, p, TARGET_FRR)
             if code is None:
@@ -306,7 +344,7 @@ def main():
     configured = {"n": FACE_BITS, "k": FACE_BCH_K, "t": int(galois.BCH(FACE_BITS, FACE_BCH_K).t)}
     configured["rate"] = configured["k"] / configured["n"]
     configured.update(lb_of(configured, hbit))
-    for p in FLIP_RATES:
+    for p in rates:
         configured[f"frr_p{p}"] = frr_exact(FACE_BITS, configured["t"], p)
     print(f"\nAs configured: BCH({FACE_BITS}, {FACE_BCH_K}), corrects t = {configured['t']}")
     print(
@@ -360,7 +398,8 @@ def main():
             "configured": configured,
             "rs_lb_bits": FE_K * 8,
             "target_frr": TARGET_FRR,
-            "flip_rates": FLIP_RATES,
+            "flip_rates": rates,
+            "measured_flip_rate": measured,
             "code_lengths": CODE_LENGTHS,
             "per_bit_min_entropy": hbit,
             "bit_entropy": ent,
