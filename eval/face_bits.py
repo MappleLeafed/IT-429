@@ -147,6 +147,10 @@ def do_probe(args):
 
     data = load()
     kind = "impostor" if args.impostor else "genuine"
+    # Probes inside one run share a room, a lamp and a pose, so they drift the same way
+    # and are one observation repeated, not several. The run id keeps them countable as
+    # one occasion; what the measurement needs is more occasions, not more frames.
+    occasion = f"{args.subject}-{int(time.time())}"
     for i in range(args.probes):
         who = "someone else" if args.impostor else "you"
         input(
@@ -168,6 +172,7 @@ def do_probe(args):
                 "flips": n,
                 "bits": FACE_BITS,
                 "hours_after_enrolment": round(age_h, 2),
+                "occasion": occasion,
                 "simulated": bool(args.simulate or enrolment["simulated"]),
             }
         )
@@ -213,13 +218,25 @@ def report():
     subjects = sorted({r["subject"] for r in rows})
     t = CAPACITY
 
-    print(f"{len(gen)} genuine probes over {len(subjects)} subject(s), {len(imp)} impostor")
+    # Records written before the run id existed group by subject and elapsed time, which
+    # is the same for every probe of one run.
+    occasions = {r.get("occasion") or f"{r['subject']}-{r.get('hours_after_enrolment')}" for r in gen}
+    print(
+        f"{len(gen)} genuine probes over {len(occasions)} occasion(s) and "
+        f"{len(subjects)} subject(s), {len(imp)} impostor"
+    )
     if gen:
         fl = [r["flips"] for r in gen]
         p = sum(fl) / (len(fl) * FACE_BITS)
         gaps = [r.get("hours_after_enrolment", r.get("seconds_after_enrolment", 0) / 3600) for r in gen]
         print(f"\n  flips per probe: {sorted(fl)}")
         print(f"  measured p = {p:.4f}   ({sum(fl)} flips over {len(fl)} x {FACE_BITS} bits)")
+        if len(occasions) < 3:
+            print(
+                f"  Only {len(occasions)} occasion(s). Probes in one run share their "
+                f"conditions and drift\n  together, so this is close to a single "
+                f"observation. Report it as preliminary."
+            )
         print(f"  probes taken {min(gaps):.1f} to {max(gaps):.1f} hours after enrolment")
         if max(gaps) < 0.5:
             print(

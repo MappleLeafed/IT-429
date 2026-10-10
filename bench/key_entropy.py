@@ -102,7 +102,10 @@ def measured_flip_rate():
         "p": p_hat,
         "probes": len(rows),
         "subjects": len({r["subject"] for r in rows}),
-        "max_minutes_after_enrolment": max(r["seconds_after_enrolment"] for r in rows) / 60,
+        "occasions": len(
+            {r.get("occasion") or f"{r['subject']}-{r.get('hours_after_enrolment')}" for r in rows}
+        ),
+        "max_hours_after_enrolment": max(r.get("hours_after_enrolment", 0) for r in rows),
     }
 
 
@@ -253,10 +256,17 @@ def main():
     rates = sorted({*FLIP_RATES, round(measured["p"], 4)}) if measured else list(FLIP_RATES)
     if measured:
         print(
-            f"Measured bit flip rate from eval/face_bits.py: p = {measured['p']:.4f} "
-            f"over {measured['probes']} probes, {measured['subjects']} subject(s), "
-            f"up to {measured['max_minutes_after_enrolment']:.0f} min after enrolment"
+            f"Measured bit flip rate from eval/face_bits.py: p = {measured['p']:.4f}, "
+            f"over {measured['probes']} probes on {measured['occasions']} occasion(s), "
+            f"{measured['subjects']} subject(s), up to "
+            f"{measured['max_hours_after_enrolment']:.1f} h after enrolment"
         )
+        if measured["occasions"] < 3 or measured["subjects"] < 2:
+            print(
+                "  Preliminary: too few occasions or subjects to be a corpus figure. It "
+                "is still a measurement\n  where the sweep otherwise assumes a range, "
+                "and a lower bound at that."
+            )
     else:
         print(
             "No real captures recorded yet (eval/face_bits.py); p is swept over an "

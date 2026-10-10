@@ -116,19 +116,31 @@ def fig_key_entropy():
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 4.2), facecolor=SURFACE)
 
-    for p, colour, marker in zip(data["flip_rates"], (SERIES_1, SERIES_2, SERIES_4), "os^", strict=True):
+    palette = [SERIES_1, SERIES_2, SERIES_4, SERIES_3, MUTED, TEXT]
+    markers = "os^Dv*"
+    measured_p = round(data["measured_flip_rate"]["p"], 4) if data.get("measured_flip_rate") else None
+    for i, p in enumerate(data["flip_rates"]):
         rows = sorted((r for r in grid if r["p"] == p), key=lambda r: r["n"])
         ns = [r["n"] for r in rows]
+        is_measured = measured_p is not None and abs(p - measured_p) < 1e-9
         ax1.plot(
             ns,
             [r["lb"] for r in rows],
-            color=colour,
-            marker=marker,
-            markersize=5,
-            linewidth=1.8,
-            label=f"bit error rate {p:.2f}",
+            color=palette[i % len(palette)],
+            marker=markers[i % len(markers)],
+            markersize=6 if is_measured else 5,
+            linewidth=2.8 if is_measured else 1.8,
+            label=f"p = {p:.3f} (measured)" if is_measured else f"bit error rate {p:.2f}",
+            zorder=4 if is_measured else 2,
         )
-        ax1.plot(ns, [r["asymptotic"] for r in rows], color=colour, linewidth=1.0, linestyle=":", alpha=0.8)
+        ax1.plot(
+            ns,
+            [r["asymptotic"] for r in rows],
+            color=palette[i % len(palette)],
+            linewidth=1.0,
+            linestyle=":",
+            alpha=0.8,
+        )
     ax1.scatter([conf["n"]], [conf["lb"]], s=90, facecolors="none", edgecolors=TEXT, linewidths=1.6, zorder=5)
     ax1.annotate(
         f"as configured\nBCH(63, {conf['k']}), lb = {conf['lb']:.0f}",
