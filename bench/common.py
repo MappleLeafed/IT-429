@@ -168,3 +168,39 @@ def local_device():
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
     return info
+
+
+# ---------------------------------------------------------
+# Coding theory, in pure Python
+# ---------------------------------------------------------
+# Kept free of galois so the one script that has to run on whatever interpreter has
+# a webcam attached (eval/face_bits.py) needs nothing but numpy. bench/key_entropy.py
+# asserts this agrees with the galois decoder at n = 63 wherever galois is installed.
+def bch_family(n):
+    """
+    (t, k) for every primitive binary BCH code of length n = 2^m - 1.
+
+    The defining set for designed distance 2t+1 is the union of the cyclotomic cosets of
+    1..2t modulo n over GF(2), and k = n - |defining set|. Several designed distances can
+    give the same dimension; the largest t is kept for each k. Agrees exactly with the
+    galois package at n = 63 (asserted in main).
+    """
+    coset = {}
+    for s in range(1, n):
+        if s in coset:
+            continue
+        c, x = set(), s
+        while x not in c:
+            c.add(x)
+            x = (x * 2) % n
+        for v in c:
+            coset[v] = c
+    best, defining, t = {}, set(), 1
+    while 2 * t < n:
+        defining |= coset[2 * t - 1] | coset[2 * t]
+        k = n - len(defining)
+        if k <= 0:
+            break
+        best[k] = t
+        t += 1
+    return sorted(((t, k) for k, t in best.items()), reverse=True)

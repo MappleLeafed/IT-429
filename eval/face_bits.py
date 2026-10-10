@@ -28,8 +28,10 @@ afterwards rather than silently averaged in.
     python eval/face_bits.py --subject S1 --probes 2 --impostor   # someone else sits down
     python eval/face_bits.py --report                             # pool everything so far
 
-Run it with the interpreter that has opencv -- on Windows that is usually the Anaconda
-one, not the project venv.
+DEPENDENCIES. numpy and opencv, nothing else. In particular not galois, numba or scipy:
+a machine with a webcam is exactly the kind that has a half-built scientific stack, and
+nothing here needs a BCH decoder. If opencv itself fails to import, that is the only
+thing worth fixing to run this.
 """
 
 import argparse
@@ -44,9 +46,14 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "core"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bench"))
 
-from common import RESULTS_DIR  # noqa: E402
-from config import FACE_BITS, FACE_ENROL_FRAMES, FACE_LOGIN_FRAMES  # noqa: E402
-from crypto_utils import face_code_capacity  # noqa: E402
+from common import RESULTS_DIR, bch_family  # noqa: E402
+from config import FACE_BCH_K, FACE_BITS, FACE_ENROL_FRAMES, FACE_LOGIN_FRAMES  # noqa: E402
+
+# How many flipped bits the configured code tolerates, worked out from its cyclotomic
+# cosets rather than by building a decoder. Importing crypto_utils.face_code_capacity
+# would pull in galois, and through it numba and scipy, which this script does not need
+# and which are the likeliest thing to be broken on a machine that has a webcam.
+CAPACITY = next(t for t, k in bch_family(FACE_BITS) if k == FACE_BCH_K)
 
 STORE = os.path.join(RESULTS_DIR, "face_bits.json")
 
@@ -94,7 +101,7 @@ def collect(args):
         import biometric_camera
 
         print("Loading the face models...")
-        biometric_camera.warm_up()
+        biometric_camera._load()  # the detector and recogniser only, not the decoder
 
     input(f"\nEnrolment. Look at the camera and press Enter ({FACE_ENROL_FRAMES} frames): ")
     enrolled = capture(FACE_ENROL_FRAMES, args.camera, args.simulate, args.seed)
@@ -128,10 +135,10 @@ def collect(args):
                 "simulated": bool(args.simulate),
             }
         )
-        verdict = "within" if n <= face_code_capacity() else "beyond"
+        verdict = "within" if n <= CAPACITY else "beyond"
         print(
             f"  {n}/{FACE_BITS} bits changed  ({n / FACE_BITS:.3f})  -- {verdict} the "
-            f"code's {face_code_capacity()}-bit budget, {gap / 60:.1f} min after enrolment"
+            f"code's {CAPACITY}-bit budget, {gap / 60:.1f} min after enrolment"
         )
     save(data)
     print(f"\nWrote {STORE}")
@@ -152,7 +159,7 @@ def report():
     gen = [r for r in rows if r["kind"] == "genuine"]
     imp = [r for r in rows if r["kind"] == "impostor"]
     subjects = sorted({r["subject"] for r in rows})
-    t = face_code_capacity()
+    t = CAPACITY
 
     print(f"{len(gen)} genuine probes over {len(subjects)} subject(s), {len(imp)} impostor")
     if gen:
