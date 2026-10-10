@@ -228,7 +228,20 @@ In the paper's own Table IV/VI units:
 | Li et al. [11] | 109.23 | 93.10 | 202.33 | 2336 |
 
 **Repaired, the scheme is still 25% cheaper in computation than the next cheapest of the
-set**, and moves from first to fourth of six in communication. That is the result to lead
+set**, and moves from first to fourth of six in communication.
+
+All four of the paper's cost dimensions, so nobody can say we reported only the
+flattering ones:
+
+| | published | repaired | cheapest other |
+|---|---|---|---|
+| computation | 21.08 ms | 76.50 ms | 102.25 ms |
+| communication | 1312 b | 1792 b | 1440 b (Ryu) |
+| energy, E1 / E2 / E3 | 22.70 / 11.94 / 33.68 mJ | 56.34 / 29.63 / 83.63 mJ | 67.32 / 35.41 / 99.92 mJ |
+| memory, total | 3008 b | 3648 b | 2944 b (Son) |
+
+It wins on computation and energy and **loses on storage** — repaired, it is the most
+memory-hungry of the set. State that. That is the result to lead
 with: the design survives the repairs.
 
 And measured rather than projected, it is better than that. Both paths timed in one

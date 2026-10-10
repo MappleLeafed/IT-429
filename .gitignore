@@ -25,3 +25,8 @@ paper/*.out
 paper/*.pdf
 paper/check_tables.aux
 paper/check_tables.log
+paper/main.aux
+paper/main.log
+paper/main.bbl
+paper/main.blg
+paper/main.out

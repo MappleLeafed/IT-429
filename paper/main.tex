@@ -378,6 +378,16 @@ Biometric key \and Protocol analysis.}
 %     fourth of six in communication. This is a positive result about the original design
 %     and should be stated as one.
 %
+% 7.4a The other two cost dimensions, because Tables VIII and IX exist and a reviewer
+%     will look for them. Energy, on the three devices of Table VII: 22.70 -> 56.34 mJ on
+%     E1, 11.94 -> 29.63 on E2, 33.68 -> 83.63 on E3 -- still below the cheapest of the
+%     compared set (67.32, 35.41, 99.92). Memory: user 1344 -> 1472 bits for the salt in
+%     sigma_i, server 1088 -> 1600 for the two pseudonyms, blockchain unchanged, total
+%     3008 -> 3648. Say plainly that this makes it the most memory-hungry of the set
+%     (Son et al. 2944, Patwe and Mane 3136, Li et al. 3392): the repair wins on
+%     computation and energy and loses on storage, and a table that reports all four
+%     dimensions is worth more than one that reports the flattering three.
+%
 % 7.4 Cost, measured -- and this is the stronger number. Both paths timed in one process:
 %     the repair costs 0.26 ms a login here against 55 ms projected from Table IV, a
 %     factor of 213. The whole gap is one primitive: Table IV puts a point multiplication

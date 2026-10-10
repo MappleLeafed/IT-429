@@ -51,7 +51,10 @@ from avatar_sim import AvatarConfig  # noqa: E402
 from common import (
     PAPER_COMMUNICATION_SPLIT,
     PAPER_COMPUTATION,
+    PAPER_ENERGY,
+    PAPER_ENERGY_DEVICES,
     PAPER_LOGIN_OPS,
+    PAPER_MEMORY,
     PAPER_PRIMITIVES,
     load_json,
     machine_info,
@@ -204,6 +207,63 @@ def measure(iterations):
     return out
 
 
+def energy_and_memory(final_user_ms, final_server_ms, final_bits):
+    """
+    The repair in the paper's other two cost dimensions, Tables VIII and IX.
+
+    Energy is U(V) x I(A) x t(s) on the three devices of Table VII, applied to the user's
+    side as the paper does. Memory is what each party stores: the repair adds the current
+    and next pseudonym on the server (two digests) and a 16-byte salt in the device's
+    helper data, and nothing on the blockchain.
+    """
+    base_e = PAPER_ENERGY["Proposed (paper)"]
+    energy = {}
+    for dev, p in PAPER_ENERGY_DEVICES.items():
+        joules_per_ms = p["volts"] * (p["milliamps"] / 1000.0) / 1000.0
+        energy[dev] = {
+            "published_mJ": base_e[dev],
+            "repaired_mJ": final_user_ms * joules_per_ms * 1000,
+            "others_mJ": {k: v[dev] for k, v in PAPER_ENERGY.items() if not k.startswith("Proposed")},
+        }
+    base_m = PAPER_MEMORY["Proposed (paper)"]
+    memory = {
+        "published": base_m,
+        "repaired": {
+            "user": base_m["user"] + 128,  # the 16-byte salt in sigma_i
+            "server": base_m["server"] + 2 * 256,  # P_cur and P_next
+            "blockchain": base_m["blockchain"],
+        },
+    }
+    memory["repaired"]["total"] = sum(memory["repaired"][k] for k in ("user", "server", "blockchain"))
+    return {"energy": energy, "memory": memory}
+
+
+def denial_of_service(scalability, paper_th, bits_per_msg):
+    """
+    The scan restated as an availability figure, which is what a networks reader wants.
+
+    A forged MSG1 costs the server a full scan and needs no credential, so one attacker
+    saturates however many cores its message rate keeps busy. Both sides in the paper's
+    own units: the hashes the scan forces, priced at Table IV's server Th.
+    """
+    rows = []
+    for r in scalability["rows"]:
+        if r["N"] not in (1000, 10000):
+            continue
+        cost_ms = r["hashes_per_record"] * paper_th * r["N"]
+        per_core = 1000.0 / cost_ms  # forged logins one core can absorb per second
+        rows.append(
+            {
+                "N": r["N"],
+                "cost_ms": cost_ms,
+                "requests_per_core_per_second": per_core,
+                "kbps_to_saturate_one_core": per_core * bits_per_msg / 1000.0,
+                "cores_at_1_mbps": (1e6 / bits_per_msg) / per_core,
+            }
+        )
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", default="laptop")
@@ -302,6 +362,31 @@ def main():
         f"{delta * 1000:.0f} microseconds a login."
     )
 
+    em = energy_and_memory(final["user_ms"], final["server_ms"], final["total_bits"])
+    print("\nThe repair in the paper's other two cost dimensions")
+    print(f"  {'device':<6} {'published':>12} {'repaired':>12}   cheapest other")
+    for dev, e in em["energy"].items():
+        cheapest = min(e["others_mJ"].values())
+        print(f"  {dev:<6} {e['published_mJ']:>9.2f} mJ {e['repaired_mJ']:>9.2f} mJ   {cheapest:>7.2f} mJ")
+    m = em["memory"]
+    print(
+        f"  memory: user {m['published']['user']} -> {m['repaired']['user']} b, "
+        f"server {m['published']['server']} -> {m['repaired']['server']} b, "
+        f"total {m['published']['total']} -> {m['repaired']['total']} b"
+    )
+
+    scal = load_json(f"scalability_{args.label}.json")
+    dos = denial_of_service(scal, paper_server["Th"], PAPER_COMMUNICATION_SPLIT["Proposed (paper)"]["user"])
+    print("\nThe scan as an availability figure, in the paper's own Table IV timing")
+    print(f"  {'N':>6} {'scan cost':>11} {'forged logins':>15} {'to saturate':>13} {'cores at':>10}")
+    print(f"  {'':>6} {'':>11} {'one core absorbs':>15} {'one core':>13} {'1 Mbps':>10}")
+    for d in dos:
+        print(
+            f"  {d['N']:>6} {d['cost_ms']:>8.1f} ms {d['requests_per_core_per_second']:>12.1f}/s "
+            f"{d['kbps_to_saturate_one_core']:>10.1f} kbps {d['cores_at_1_mbps']:>9.0f}"
+        )
+    print("  An unauthenticated sender, at a bit rate any home connection reaches.")
+
     out = save_json(
         "repaired.json",
         {
@@ -318,6 +403,8 @@ def main():
                 for n, u, s, b in table
             ],
             "margin_percent_vs_next_cheapest": margin,
+            "energy_and_memory": em,
+            "denial_of_service": dos,
             "measured_repair_cost_ms": delta,
             "projected_repair_cost_ms": projected,
             "Tm_paper_user": paper["Tm"],
