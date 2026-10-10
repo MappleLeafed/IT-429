@@ -3,13 +3,13 @@
 \caption{Where the two versions differ. Every login attack was run against both, on the same server; the attacks that behave identically are summarised in the last row.}\label{tab:attacks}
 \centering
 \footnotesize
-\begin{tabular}{p{2.2cm}p{4.0cm}p{2.1cm}p{2.1cm}}
+\begin{tabular}{LLLL}
 \toprule
 Claim & Attack & Published & Repaired \\
 \midrule
 perfect forward security (Section V-6) & server record + recorded transcript & past session key recovered & session key not recoverable \\
-ephemeral point is validated & MSG1 with an off-curve R\_u & -- & Invalid ephemeral point \\
-pseudonym resolves or fails in one lookup & MSG1 with an unknown P & -- & Authentication failed \\
+ephemeral point is validated & $MSG_1$ with an off-curve $R_u$ & -- & Invalid ephemeral point \\
+pseudonym resolves or fails in one lookup & $MSG_1$ with an unknown P & -- & Authentication failed \\
 \midrule 16 further attacks & replay, stale and future timestamps, forged and tampered MSG1, duplicate registration and re-registration, unauthenticated and wrongly tagged notifications, a deepfake against $FI_i$ & rejected & rejected \\
 2 properties & session keys differ across logins; no field of MSG1 repeats across sessions & hold & hold \\
 \bottomrule

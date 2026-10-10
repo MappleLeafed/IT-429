@@ -31,15 +31,44 @@ from common import BENCH_DIR, RESULTS_DIR, load_json
 PAPER_DIR = os.path.join(BENCH_DIR, "..", "paper")
 TABLE_DIR = os.path.join(PAPER_DIR, "tables")
 FIGURE_DIR = os.path.join(PAPER_DIR, "figures")
-# Only what the paper includes. fig9 (commitment tolerance) and fig10 (mask coverage)
+# Only what the paper includes. fig10 (mask coverage)
 # are still produced into bench/results by plots_findings.py; both findings are reported
 # in prose, so neither is shipped as a float.
-FIGURES = ["fig7_scalability.png", "fig8_key_entropy.png"]
+FIGURES = ["fig7_scalability.png", "fig8_key_entropy.png", "fig9_commitment.png"]
+
+
+# Notation that the result files carry as plain identifiers, because those strings are
+# also test names looked up by other scripts. Rendering, not the identifier, is fixed
+# here: each becomes a math span before the surrounding text is escaped.
+MATHIFY = [
+    (r"\bMSG(\d)\b", r"$MSG_\1$"),
+    (r"\bMS(\d)\b", r"$MS_\1$"),
+    (r"\bSS_j\b", r"$SS_j$"),
+    (r"\bR_u\b", r"$R_u$"),
+    (r"\bavt_i\b", r"$avt_i$"),
+    (r"\bRID_i\b", r"$RID_i$"),
+    (r"\bHID_i\b", r"$HID_i$"),
+    (r"\bFI_i\b", r"$FI_i$"),
+    (r"\bImg_i\b", r"$Img_i$"),
+    (r"\bUi\b", r"$U_i$"),
+    (r"\bD([12])\b", r"$D_\1$"),
+    (r"\bx([345])\b", r"$x_\1$"),
+    (r"\bT([12])\b", r"$T_\1$"),
+]
+ESCAPES = (
+    ("\\", "\\textbackslash{}"),
+    ("&", "\\&"),
+    ("%", "\\%"),
+    ("#", "\\#"),
+    ("_", "\\_"),
+    ("^", "\\textasciicircum{}"),
+)
 
 
 def esc(text):
     """
-    LaTeX-escape a plain string, leaving $...$ spans alone.
+    LaTeX-escape a plain string, leaving $...$ spans alone and promoting the bare
+    identifiers of MATHIFY into math.
 
     A bare % would comment out the rest of the row and a bare ^ is an error outside math
     mode, so cell text is escaped; the math spans are where the notation goes. A tilde is
@@ -50,16 +79,20 @@ def esc(text):
         if i % 2:
             out.append(part)
             continue
-        for ch, rep in (
-            ("\\", "\\textbackslash{}"),
-            ("&", "\\&"),
-            ("%", "\\%"),
-            ("#", "\\#"),
-            ("_", "\\_"),
-            ("^", "\\textasciicircum{}"),
-        ):
-            part = part.replace(ch, rep)
-        out.append(part)
+        # before mathify, or a quoted span containing notation loses its pairing
+        part = re.sub(r'"([^"]*)"', r"``\1''", part)
+        for pattern, repl in MATHIFY:
+            part = re.sub(pattern, repl, part)
+        # the substitutions above introduced new math spans; escape only around them
+        inner = []
+        for j, piece in enumerate(re.split(r"(\$[^$]*\$)", part)):
+            if j % 2:
+                inner.append(piece)
+                continue
+            for ch, rep in ESCAPES:
+                piece = piece.replace(ch, rep)
+            inner.append(piece)
+        out.append("".join(inner))
     return "".join(out)
 
 
@@ -200,7 +233,7 @@ def tbl_attacks():
             "the same server; the attacks that behave identically are summarised in the "
             "last row.",
             "tab:attacks",
-            "p{2.2cm}p{4.0cm}p{2.1cm}p{2.1cm}",
+            "LLLL",
             ["Claim", "Attack", "Published", "Repaired"],
             differing,
             note=(
@@ -296,7 +329,7 @@ def tbl_repaired():
             "What the three repairs cost, as deltas on Tables~V and~VI and in the published "
             "primitive timings.",
             "tab:repaired",
-            "p{2.4cm}p{2.5cm}rrrr",
+            "MNrrrr",
             ["", "user operations", "user", "server", "total", "bits"],
             rows,
             size="\\footnotesize",
@@ -413,7 +446,7 @@ def tbl_symbolic():
             "Symbolic analysis of one recorded login: what a Dolev--Yao adversary can "
             "derive, by adversary class and protocol version.",
             "tab:symbolic",
-            "p{3.9cm}llll",
+            "Ollll",
             ["Adversary holds", "SK pub.", "SK rep.", "forge pub.", "forge rep."],
             rows,
             size="\\footnotesize",
@@ -446,7 +479,7 @@ def tbl_claims():
         table(
             "The eleven informal security claims of Section~V-B, each against the run that tested it.",
             "tab:claims",
-            "rp{2.5cm}p{1.9cm}p{5.0cm}",
+            "rQRS",
             ["", "Claim", "Verdict", "On what evidence"],
             rows,
             size="\\footnotesize",

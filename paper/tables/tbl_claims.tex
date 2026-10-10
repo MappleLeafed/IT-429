@@ -3,12 +3,12 @@
 \caption{The eleven informal security claims of Section~V-B, each against the run that tested it.}\label{tab:claims}
 \centering
 \footnotesize
-\begin{tabular}{rp{2.5cm}p{1.9cm}p{5.0cm}}
+\begin{tabular}{rQRS}
 \toprule
  & Claim & Verdict & On what evidence \\
 \midrule
 1 & Mutual authentication & upheld & the server refuses a flipped $MS_2$ and the client refuses a flipped $MS_4$, so each side authenticates the other \\
-2 & Anonymity and nontraceability & upheld, with a qualification & login is unlinkable -- no field of MSG1 repeats across sessions. The interaction notification of Section IV-D is another matter: it is specified only as "Ui notifies the SS\_j", so as published anyone can trigger it for a named pair and learn from the outcome who is logged in. Authenticating it, and checking that before the session lookup, closes the oracle \\
+2 & Anonymity and nontraceability & upheld, with a qualification & login is unlinkable -- no field of $MSG_1$ repeats across sessions. The interaction notification of Section IV-D is another matter: it is specified only as ``$U_i$ notifies the $SS_j$'', so as published anyone can trigger it for a named pair and learn from the outcome who is logged in. Authenticating it, and checking that before the session lookup, closes the oracle \\
 3 & Resistance to stolen smart device attacks & upheld, with a qualification & the stored values are indeed one-way; what they cost to guess is claim 4, and Theorem~1 puts that at $2^{lb}|D|$ \\
 4 & Resistance to offline password guessing & \textbf{does not hold} & Theorem~1 prices this at $2^{lb}|D|$, an accounting that does not include $ID_i$; a face modality at usable error tolerance gives a provable $lb = 15$, so $2^{35}$, 1.1 minutes at $10^9$ hashes per second \\
 5 & Resistance to ephemeral secret leakage & upheld & the conclusion holds, though not quite for the reason given: $D_2$ follows from $x_5$ and $avt_i$ is public, and it is $D_1$ alone that stops the derivation \\
@@ -16,7 +16,7 @@
 7 & Resistance to impersonation attacks & upheld & without $RID_i$ and $D_1$ no $MSG_1$ is accepted \\
 8 & Resistance to privileged internal attacks & upheld & commitments are released only against a tag under a live session key \\
 9 & Resistance to replay and man-in-the-middle attacks & upheld & the freshness window and the replay cache stop all four \\
-10 & Resistance to de-synchronization attacks & upheld & the published login keeps no per-session state to desynchronise; the repaired one does, and retains the previous pseudonym so a lost MSG2 cannot lock a client out \\
+10 & Resistance to de-synchronization attacks & upheld & the published login keeps no per-session state to desynchronise; the repaired one does, and retains the previous pseudonym so a lost $MSG_2$ cannot lock a client out \\
 11 & Resistance to forgery attacks & upheld, with a qualification & a deepfake is rejected against $FI_i$, but the paper does not specify the map that produces $Img_i$, and that map carries the whole tolerance \\
 \bottomrule
 \end{tabular}
