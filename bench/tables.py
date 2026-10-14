@@ -318,6 +318,77 @@ def tbl_key_entropy():
     )
 
 
+def tbl_sota():
+    """
+    The paper's state-of-the-art comparison.
+
+    Costs come from bench/results/repaired.json, which holds the figures the base
+    paper reports for the compared schemes alongside this work's own. The forward
+    secrecy column is deliberately asymmetric: only the last two rows were analysed
+    here, so the other five record what their authors claim, not a verdict.
+    """
+    d = load_json("repaired.json")
+    by_name = {r["scheme"]: r for r in d["comparison"]}
+    e1 = d["energy_and_memory"]["energy"]["E1"]
+    others = e1["others_mJ"]
+
+    order = [
+        ("Son et al.~\\cite{son2022digitaltwin}", "Son et al. [10]", None, "claimed"),
+        ("Li et al.~\\cite{li2022mutualauth}", "Li et al. [11]", None, "claimed"),
+        ("Ryu et al.~\\cite{ryu2022metaverse}", "Ryu et al. [12]", None, "claimed"),
+        ("Kim et al.~\\cite{kim2023did}", "Kim et al. [14]", None, "claimed"),
+        ("Patwe and Mane~\\cite{patwe2024metaverse}", "Patwe and Mane [48]", None, "claimed"),
+        ("Base scheme~\\cite{chen2026avatar}", "Proposed, as published",
+         e1["published_mJ"], "no$^{\\dagger}$"),
+        ("\\textbf{This work}", "Proposed, repaired",
+         e1["repaired_mJ"], "\\textbf{yes}$^{\\dagger}$"),
+    ]
+    rows = []
+    for label, key, energy, fs in order:
+        r = by_name[key]
+        mJ = energy if energy is not None else others[key]
+        scan = "$\\Theta(N)$" if key == "Proposed, as published" else (
+            "$O(1)$" if key == "Proposed, repaired" else "n/r")
+        rows.append([
+            label,
+            f"{r['total_ms']:.2f}",
+            f"{r['bits']}",
+            f"{mJ:.2f}",
+            scan,
+            fs,
+        ])
+    return write(
+        "tbl_sota.tex",
+        table(
+            "Comparison with the state of the art, in the units of Tables~IV, VI "
+            "and~VIII of the base paper so that the figures stay commensurable. "
+            "Computation is the two sides summed; energy is for device profile E1.",
+            "tab:sota",
+            "lrrrcc",
+            [
+                "Scheme",
+                "\\shortstack{Computation\\\\(ms)}",
+                "\\shortstack{Communication\\\\(bits)}",
+                "\\shortstack{Energy\\\\(mJ)}",
+                "\\shortstack{Server\\\\cost}",
+                "\\shortstack{Forward\\\\secrecy}",
+            ],
+            rows,
+            # headers stack onto two lines rather than abbreviating with a period,
+            # which is what keeps the six columns inside the 122mm measure
+            size="\\footnotesize\\setlength{\\tabcolsep}{4pt}",
+            note=(
+                "Lower is better in the three numeric columns. `Server cost\' is the "
+                "server's login cost as a function of the registered user base $N$; "
+                "`n/r\' means the compared paper does not report it, and this work does "
+                "not re-implement those schemes. $^{\\dagger}$ the only two rows "
+                "analysed here: the other five record the claim made by their authors, "
+                "not a verdict reached in this paper."
+            ),
+        ),
+    )
+
+
 def tbl_repaired():
     d = load_json("repaired.json")
     rows = []
@@ -523,6 +594,7 @@ def main():
         tbl_scalability(args.label),
         tbl_repaired(),
         tbl_key_entropy(),
+        tbl_sota(),
         tbl_attacks(),
         tbl_symbolic(),
         tbl_claims(),
