@@ -1,0 +1,741 @@
+% =====================================================================
+% Springer CCIS, llncs v2.25.   pdflatex main; bibtex main; pdflatex main; pdflatex main
+%
+% Revision for ANTIC-2026. Every passage changed in response to the reviewers is
+% wrapped in \rev{...}. With \revhltrue it is printed in colour for the reviewers;
+% with \revhlfalse the same source gives the clean camera-ready (no colour).
+% =====================================================================
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext}
+\usepackage[varvw]{newtxmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{bbding}
+\usepackage[hyphens]{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\graphicspath{{figures/}}
+
+% ---- change highlighting (reviewers' copy) ----
+\newif\ifrevhl
+\revhltrue
+\definecolor{revblue}{cmyk}{1,0.55,0,0.15}
+\newcommand{\rev}[1]{\ifrevhl{\color{revblue}#1}\else#1\fi}
+
+\begin{document}
+
+\title{Hardening Avatar Authentication in Metaverse: Forward Secrecy,
+Scalable Login and Provable Biometric Key Entropy}
+\titlerunning{Hardening Avatar Authentication in Metaverse}
+
+\author{Aaryan Lodugu Reddy \and Aryan Deshmukh \and
+\rev{Utkarsh Shukla\textsuperscript{(\Envelope)}} \and Jaidhar C. D.}
+% ORCIDs: add \orcidID{xxxx-xxxx-xxxx-xxxx} after each name once collected
+\authorrunning{A. Lodugu Reddy et al.}
+\institute{Department of Information Technology,\\
+National Institute of Technology Karnataka, Surathkal 575025, India\\
+\email{aaryan.231ai001@nitk.edu.in}\\
+\email{aryan.231ai006@nitk.edu.in}\\
+\email{utkarshshukla.231ai040@nitk.edu.in}\\
+\email{jaidharcd@nitk.edu.in}}
+
+\maketitle
+
+\begin{abstract}
+\rev{Avatar authentication binds a figure in a shared virtual scene to the person
+driving it, without revealing either. A recent scheme does this with a commitment to the
+avatar's first rendered image and a fuzzy extractor over the user's face, and reports a
+login with no public-key operation. This paper implements that scheme in full, with a
+camera biometric path, and shows that three quantities its analysis leaves free each
+overturn a stated result once fixed. Perfect forward secrecy fails: one server record and
+one recorded transcript yield any past session key, as the Tamarin prover confirms. Server cost grows linearly with the user base, because an identifier-free login
+cannot be indexed: a forged login costs 142 milliseconds at ten thousand users and 1.39
+seconds at a hundred thousand. The bound's entropy parameter is a bit length where the
+proof needs an entropy; measured on 5,749 people, the provable value for the configured
+code is at most 8 bits, at a false rejection rate of 24 to 39\%. A hardened protocol adds
+ephemeral Diffie--Hellman key agreement, per-device pseudonym ratchets and counter-mode
+masks. Tamarin verifies its session-key secrecy, forward secrecy, injective mutual
+authentication and unlinkability; 50 executed attacks and fault-injection runs exercise
+the implementation; the repairs cost under 0.4 milliseconds per login and keep server
+latency below 4 milliseconds up to a hundred thousand users. The hardened login remains the
+cheapest forward-secret scheme in the original comparison, both in the original's units
+and with every scheme executed on one machine.}
+
+\keywords{Avatar authentication \and Biometric key entropy \and \rev{Formal verification}
+\and Forward secrecy \and Fuzzy extractor \and Metaverse.}
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}\label{sec:intro}
+
+Shared virtual environments have made the avatar the primary visible unit of identity
+rather than the account. Two people meeting in a virtual room see each other's avatars and
+nothing else, and need to know whether the figure in front of them is driven by the party
+it claims to be. An avatar's appearance is public and can be copied, yet a persistent
+identifier would destroy the unlinkability that makes a virtual persona worth having.
+Recent work approaches the problem through blockchain anchoring, biometric key derivation
+and physically unclonable functions~\cite{kim2023did,li2022mutualauth,patwe2024metaverse,%
+ryu2022metaverse,son2022digitaltwin}.
+
+The scheme examined here~\cite{chen2026avatar} commits to the avatar's \emph{first}
+rendered image, $FI_i = h(Img_i \| x_3)$, and checks later sessions against that
+commitment. A fuzzy extractor over the user's biometric protects the values stored on the
+device, a blockchain holds only a hashed identity and a public key, and the login message
+carries no identifier. Session-key secrecy is proved in the Real-Or-Random (ROR) model,
+perfect forward secrecy (PFS) is claimed, and login costs $8T_h + T_f$ for the user, a
+constant $6T_h$ for the server, and 1312 bits. That efficiency has one source, and the
+same source is the problem: Table~V of~\cite{chen2026avatar} charges no elliptic-curve
+point multiplication to either party, whereas each compared scheme performs three to seven
+per side. A login without public-key work derives its session key from long-term secrets
+and nonces, which rules PFS out. The other drawbacks have the same shape: server cost is
+constant only per stored record, and the bound's parameter $lb$ is a bit length, not an
+entropy. Each quantity is left free by the published analysis and changes a stated result
+once an implementation fixes it.
+
+\paragraph{Contributions.} This paper makes three contributions.
+\begin{enumerate}
+\item \textbf{A complete instantiation that overturns three published results.} All four
+phases are implemented, reproducing Tables~IV--IX of the original. PFS does not hold
+(Sect.~\ref{sec:ana-fs}), \rev{shown by argument, by an executed attack and by a Tamarin
+attack trace}; server cost is $\Theta(N)$ rather than $O(1)$ (Sect.~\ref{sec:ana-scal});
+and the provable entropy parameter falls far below the key length
+(Sect.~\ref{sec:ana-ent}). Two further drawbacks surface only in an implementation (refer
+Table~\ref{tab:drawbacks}).
+\item \textbf{A hardened protocol, formally verified and evaluated end to end.} Ephemeral
+Diffie--Hellman, \rev{per-device} pseudonym ratchets and counter-mode masks repair all
+five drawbacks (Sect.~\ref{sec:hard}). \rev{Tamarin verifies secrecy, PFS, injective mutual
+authentication and unlinkability (Sect.~\ref{sec:hard-sec}); end-to-end runs show constant
+server cost, stable throughput under load, and tolerance of delay, message loss and
+multi-device use (Sects.~\ref{sec:exp-scal}--\ref{sec:exp-robust}).} It stays the cheapest
+forward-secret scheme of the original comparison \rev{in the original's units and on one
+machine (Sect.~\ref{sec:sota})}.
+\item \rev{\textbf{A multi-subject evaluation of the face fuzzy extractor.} On 5,749 people
+from Labeled Faces in the Wild (LFW)~\cite{huang2007lfw}, the deployed pipeline is
+measured for false acceptance and rejection, bit error rate, per-bit entropy and bit
+correlation, and on its cross-age version for the effect of ageing; the provable key entropy
+is recomputed from the measured values
+(Sect.~\ref{sec:exp-bio}).}
+\end{enumerate}
+
+% =====================================================================
+\section{Background and Related Work}\label{sec:back}
+
+A \emph{fuzzy extractor}~\cite{dodis2008fuzzy} maps a noisy reading $w$ to a key $r$ and
+public helper data $s$, and recovers $r$ from $s$ and any later reading close to $w$. For
+a biometric quantised to bits the usual realisation is the code-offset construction, or
+fuzzy commitment~\cite{juels1999fuzzy}: $s$ is $w$ exclusive-or a random codeword, and the
+tolerated noise is the code's correction radius. \emph{Perfect forward secrecy} requires
+past session keys to stay secret after every long-term secret leaks, and is normally
+obtained by a fresh public-key operation per session whose secrets both parties erase.
+\rev{The ROR model~\cite{abdalla2005ror} and the Canetti--Krawczyk (CK)
+model~\cite{canetti2001ck} formalise session-key secrecy against an adversary with
+Execute, Send, Reveal, Corrupt and Test queries; the Dolev--Yao (DY)
+model~\cite{dolev1983security} gives the adversary the network, and
+Tamarin~\cite{meier2013tamarin} checks DY trace and equivalence properties
+automatically.}
+
+Ryu et al.~\cite{ryu2022metaverse}, Kim et al.~\cite{kim2023did}, Patwe and
+Mane~\cite{patwe2024metaverse}, Son et al.~\cite{son2022digitaltwin} and Li et
+al.~\cite{li2022mutualauth} are the five schemes in the original comparison, so
+Sect.~\ref{sec:sota} inherits it; Zhang et al.~\cite{zhang2024antidisguise} authenticate an
+avatar against its first meeting, likewise by exact match. Ballard et
+al.~\cite{ballard2008subtleties} show how biometric key security is overstated when
+entropy is assumed rather than measured, and Keller et al.~\cite{keller2021fuzzycommitments}
+invert the binarisation of a fuzzy commitment over deep face embeddings to unlock more than
+83\% of accounts at a 0.1\% false match rate. Two standard techniques are applied rather
+than extended: the updating pseudonym of anonymous RFID
+authentication~\cite{burmester2008keylookup}, and the code-offset entropy loss $n-k$ and
+random-error loss $nH_2(p) - o(n)$ of Dodis et al.~\cite{dodis2007survey}.
+
+% =====================================================================
+\section{Methodology and Threat Model}\label{sec:method}
+
+The method is an instantiation study: the scheme is implemented in full, the quantities
+its analysis leaves free are fixed by the implementation, and each claim depending on one
+is re-examined analytically, formally and experimentally (refer Fig.~\ref{fig:method}).
+Every headline cost is reported both measured and in the units of Table~IV of the
+original; every login attack runs against both versions on one server; and any modelling
+choice that could favour a side favours the published scheme.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig1_method.pdf}
+\Description{Flow of six boxes: base scheme specification, full implementation with a camera biometric path, free quantities fixed (N, lb, masks), then analytical, formal and experimental analysis, five drawbacks D1 to D5, and the hardened protocol R1 to R3, each labelled with the section that covers it.}
+\caption{Methodology. Implementing the scheme fixes the quantities its analysis leaves
+free; analysis then re-examines every claim that depends on one, and the drawbacks found
+drive a hardened protocol evaluated in the same way}
+\label{fig:method}
+\end{figure}
+
+\rev{\paragraph{Threat model.} The adversary $\mathcal{A}$ is the one of the original
+proof, made explicit. (i)~$\mathcal{A}$ controls the network in the DY sense: it reads,
+drops, delays, replays, reorders and injects messages, and runs any number of sessions
+through Execute and Send. (ii)~$\mathrm{Corrupt}(SS_j)$ returns everything the server
+stores for $U_i$: $\{avt_i, RID_i, D_1, FI_i, x_3\}$ and, in the hardened version, its
+pseudonyms. (iii)~$\mathrm{Corrupt}(U_i)$ returns the device's stored values
+$\{HID_i, \sigma_i, avt_i, HRID_i, HD_1, UG_i\}$, and the password and the biometric can
+be revealed separately; $U_i$ is fully compromised only when all three are. (iv)~$\mathrm{Reveal}(SK)$
+returns the key of any session other than the test session and its partner. (v)~One
+$\mathrm{Test}$ query returns either the session key or a random string. Passwords come
+from a dictionary $D$, and $r_i$ has entropy $lb$. A session is \emph{fresh} if neither it
+nor its partner was revealed, and neither $SS_j$ nor $U_i$ was compromised before it
+completed; \emph{PFS} asks that $SK$ stay indistinguishable from random even when $SS_j$
+and $U_i$ are fully compromised after completion. Ephemeral secrets are erased on
+completion and are never revealed.}
+
+% =====================================================================
+\section{The Scheme Under Study and Its Drawbacks}\label{sec:scheme}
+
+\paragraph{Notation.} $U_i$ and $SS_j$ are a user and a scenario server; $ID_i$, $PW_i$,
+$B_i$ the identity, password and biometric; $avt_i$, $Img_i$ the avatar's name and first
+appearance; $RID_i$, $D_1$ a pseudo-identity and a shared long-term value; $r_i$,
+$\sigma_i$ the biometric key and helper data; $x_3$ a server secret; $x_4$, $x_5$
+per-session nonces; $T_1$, $T_2$ timestamps; $SK$ the session key; and $T_h$, $T_m$, $T_f$
+the costs of a hash, an elliptic-curve point multiplication and a fuzzy extraction.
+
+\paragraph{The four phases.} At registration $U_i$ runs the fuzzy extractor for
+$(r_i, \sigma_i)$ and receives $RID_i$ and $D_1$; the device keeps
+$HRID_i = RID_i \oplus h(ID_i \| PW_i \| r_i)$, a masked $HD_1$, a verifier $UG_i$ and
+$\sigma_i$, and the first rendering fixes $FI_i = h(Img_i \| x_3)$. The blockchain holds
+only a hashed identity and a public key, while $SS_j$ stores
+$\{avt_i, RID_i, D_1, FI_i, x_3\}$ in the clear. Login takes two messages. The device
+recovers $RID_i$ and $D_1$, draws $x_4$ and sends $MSG_1 = \{MS_1, MS_2, T_1\}$ with
+\begin{align}
+MS_1 &= (avt_i \| x_4) \oplus h(RID_i \| D_1 \| T_1), &
+MS_2 &= h(RID_i \| D_1 \| avt_i \| x_4 \| T_1).
+\label{eq:ms12}
+\end{align}
+The server unmasks $MS_1$, checks $MS_2$, draws $x_5$ and returns
+$MSG_2 = \{MS_3, MS_4, T_2\}$, where $D_2 = h(avt_i \| SID_j \| x_5)$ and
+$MS_3 = (D_2 \| x_5) \oplus h(avt_i \| D_1 \| T_2)$. Both sides compute
+\begin{align}
+SK &= h(avt_i \| x_4 \| D_2 \| x_5 \| SID_j \| D_1), &
+MS_4 &= h(D_2 \| x_5 \| D_1 \| SK \| T_2).
+\label{eq:sk}
+\end{align}
+In the fourth phase two logged-in users exchange avatar names, and the server returns to
+each the other's commitment, masked under that user's session key (refer
+Fig.~\ref{fig:flow}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig2_login.pdf}
+\Description{Message sequence between the device U_i and the scenario server SS_j: the device reproduces the biometric key and sends MSG1; the server scans all records, picks x5 and returns MSG2; both compute SK as a hash of avt_i, x4, D2, x5, SID_j and D1.}
+\caption{The login phase as published, defined by~(\ref{eq:ms12}) and~(\ref{eq:sk}).
+Neither party performs an elliptic-curve operation, and with no identifier in $MSG_1$ the
+server scans every record}
+\label{fig:flow}
+\end{figure}
+
+\paragraph{Drawbacks.} Table~\ref{tab:drawbacks} collects the five drawbacks. D1 to D3
+contradict explicit claims; D4 and D5 appear only once the specification becomes code.
+
+\begin{table}[t]
+\caption{Drawbacks of the scheme under study, the consequence of each, and the repair that
+removes it}\label{tab:drawbacks}
+\centering\footnotesize
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{5.6cm}l@{}}
+\toprule
+ID & Drawback & Consequence & Repair \\
+\midrule
+D1 & No perfect forward secrecy & One server record and one transcript yield any past
+  session key & R1 \\
+D2 & Server cost linear in $N$ & $MSG_1$ cannot be indexed: \rev{a forged login costs 142\,ms
+  at $N = 10^4$ and 1.39\,s at $10^5$ end to end} & R2 \\
+D3 & $lb$ is a bit length, not an entropy & \rev{Provable $lb$ of the configured face code
+  is 0--8 bits on LFW} & Parameters \\
+D4 & Masks shorter than payloads & 64 bits of $MS_1$ and 160 of $MS_3$ travel unmasked,
+  exposing $x_5$ and $D_2$ & R3 \\
+D5 & Unauthenticated trigger & Anyone learns which avatars are logged in & Tag, order \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Analytical Results}\label{sec:ana}
+
+Every figure here comes from the specification or from the timing units of Table~IV
+of~\cite{chen2026avatar}, so none depends on the measurement host.
+
+\subsection{Perfect Forward Secrecy Does Not Hold}\label{sec:ana-fs}
+
+Section~V-6 of~\cite{chen2026avatar} claims that past session keys stay secret against an
+adversary holding every long-term secret, because $D_1$, $D_2$ and $RID_i$ never appear on
+the public channel.
+
+\begin{proposition}\label{prop:fs}
+No key-exchange protocol provides perfect forward secrecy if neither party performs a
+public-key operation and every per-session value travels in the clear or under a mask
+keyed on long-term secrets.
+\end{proposition}
+
+\begin{proof}
+Let $L$ be the long-term values and $\tau$ a recorded transcript. Each per-session random
+value is sent in the clear or masked under a key derived from $L$, so each is computable
+from $L \cup \tau$. Without a public-key operation, every further value either party
+computes is obtained from $L \cup \tau$ by hashing, exclusive-or and concatenation, all
+efficiently computable; the session key is such a value. \qed
+\end{proof}
+
+Table~V charges $8T_h + T_f$ and $6T_h$, so the hypothesis holds by the scheme's own
+accounting. The published argument does not separate $D_1$ and $RID_i$ from the
+adversary's knowledge: they are long-term, established once and never refreshed, and
+$SS_j$ stores them in the clear (Section~IV-B), so a single server breach suffices.
+
+\rev{\paragraph{Attack 1 (past session key from a server record).} The input is a
+transcript $\tau = (MS_1, MS_2, T_1, MS_3, MS_4, T_2)$ recorded at any time and the output
+of $\mathrm{Corrupt}(SS_j)$ obtained at any later time. The adversary
+\begin{enumerate}
+\item computes $(avt_i \| x_4) = MS_1 \oplus h(RID_i \| D_1 \| T_1)$;
+\item computes $(D_2 \| x_5) = MS_3 \oplus h(avt_i \| D_1 \| T_2)$;
+\item evaluates $SK$ by~(\ref{eq:sk});
+\item accepts if $h(D_2 \| x_5 \| D_1 \| SK \| T_2) = MS_4$.
+\end{enumerate}
+Every input to steps 1--3 is in $\tau$ or in the corrupted record, so the attack succeeds
+with probability~1 for four hashes, and step~4 confirms the key against the transcript.
+The session was fresh when it ran and the corruption came later: exactly the case PFS
+covers. Tamarin finds this attack as a 21-step trace against the user's key and a 15-step
+trace against the server's (Sect.~\ref{sec:hard-sec}), and Sect.~\ref{sec:exp-attack}
+executes it against the running server.}
+
+\subsection{Server Cost Is Linear in the User Base}\label{sec:ana-scal}
+
+$MSG_1$ carries no identifier, which buys unlinkability but leaves the server nothing to
+index on: for each stored $(RID_i, D_1)$ it must unmask $MS_1$ and recompute $MS_2$, one
+hash each, until one matches. \rev{A genuine login whose record lies at depth $j$ therefore
+costs $2j + 4$ hashes, the four being $D_2$, the mask of $MS_3$, $SK$ and $MS_4$;
+Table~V's $6T_h$ is the case $j = 1$. With records in random order the expected cost is
+$N + 5$ hashes, and a forged login, which matches nothing, always costs $2N$ and needs no
+credential: two random strings of the right length buy $2N$ server hashes for 608 bits of
+traffic. Total server work is $\Theta(qN)$ for $q$ logins, so no constant per-login cost
+exists.} In the original's units the scan costs $0.0074N$\,ms, or 74\,ms at
+$N = 10{,}000$, against Table~V's constant 0.0222\,ms; one core then serves 13.5 forged
+logins per second, so 8.2\,kbps of traffic saturates it. \rev{Repair R2
+(Sect.~\ref{sec:hard}) removes the scan: one indexed lookup, $O(1)$ expected with a hash
+index or $O(\log N)$ with a B-tree, then $8T_h + 2T_m$ independent of $N$, for two stored
+pseudonyms (512 bits) per device.}
+
+\subsection{The Security Bound's Entropy Parameter}\label{sec:ana-ent}
+
+The term $q_s / (2^{lb-1}|D|)$ in Theorem~1 of~\cite{chen2026avatar} prices off-line
+guessing against a stolen device: from $HRID_i$, $HD_1$ and $UG_i$ an adversary guesses
+$(PW_i, r_i)$ and checks each candidate with two hashes, so the work is $2^{lb}|D|$. The
+paper leaves the fuzzy extractor abstract~\cite{dodis2008fuzzy}, but a face must be handled
+by a code-offset construction over bits~\cite{juels1999fuzzy}, for which
+\begin{equation}
+\tilde{H}_\infty(w \mid s) \;\ge\; H_\infty(w) - (n - k),
+\label{eq:sketch}
+\end{equation}
+where $w$ is the $n$-bit quantised biometric, $s$ the helper data and $k$ the code
+dimension. Inequality~(\ref{eq:sketch}) is the guarantee a proof may use; the true ceiling
+is $k$, since $s$ confines $w$ to a coset of size $2^k$.
+
+\begin{proposition}\label{prop:lb}
+Let $H_\infty(w)$ be the min-entropy of the $n$ quantised biometric bits and $p$ their bit
+error rate between enrolment and a later reading. For a code-offset sketch over an
+$[n, k, 2t{+}1]$ code,
+\begin{equation}
+lb_{\mathrm{prov}} = \min\{\, H_\infty(w) - (n-k),\; k \,\},
+\label{eq:lb}
+\end{equation}
+\rev{and with $H_\infty(w) \approx N_{\mathrm{eff}}\,h$ for $N_{\mathrm{eff}}$ effective
+independent bits of per-bit min-entropy $h$,} it is positive only if
+$H_2(p) < hN_{\mathrm{eff}}/n$ and is at best about $n(hN_{\mathrm{eff}}/n - H_2(p))$ as $n$
+grows, where $H_2$ is the binary entropy function.
+\end{proposition}
+
+Equation~(\ref{eq:lb}) places $lb$ outside the protocol: the modality's bit budget and
+error rate set it. The asymptotic form is that of~\cite{dodis2007survey}; the
+finite-length instantiation is the point. The configured BCH$(63,16)$ code pins down
+$n - k = 47$ bits of $w$, so its guarantee is vacuous once $H_\infty(w) < 47$ bits, that
+is, below $h = 0.746$ for independent bits. \rev{Sect.~\ref{sec:exp-bio} measures $h$,
+$N_{\mathrm{eff}}$ and $p$ on real faces.}
+
+\subsection{Masks Shorter Than Their Payloads}\label{sec:ana-mask}
+
+Under the size model of Section~VI-C the payloads of $MS_1$ and $MS_3$ are 320 and 416
+bits, each mask is one 256-bit digest, and Table~VI charges both payloads in full. So
+64 bits of $MS_1$ and 160 of $MS_3$ travel unmasked: those of $MS_3$ are all of $x_5$, and
+hence $D_2$, the server's whole contribution to $SK$. The key survives, since $D_1$ never
+travels, but 96 bits of session randomness remain where 320 are intended.
+
+\subsection{An Unauthenticated Interaction Trigger}\label{sec:ana-oracle}
+
+Section~IV-D specifies the trigger for avatar-to-avatar authentication only as ``$U_i$
+notifies the $SS_j$''. Anyone can therefore ask the server to distribute commitments for a
+chosen pair of public avatar names and learn which are logged in: a presence oracle over
+the user base, against the anonymity argued in Section~V-2.
+
+% =====================================================================
+\section{The Hardened Protocol}\label{sec:hard}
+
+Three repairs remove the five drawbacks; registration, blockchain anchoring and the
+avatar-to-avatar phase are unchanged except where noted.
+
+\paragraph{R1, forward secrecy.} With $G$ the P-256 base point the user draws $r_u$, sets
+$R_u = r_u G$ and sends
+\begin{align}
+MS_1' &= (avt_i \| R_u) \oplus H(RID_i \| D_1 \| T_1), &
+MS_2' &= h(RID_i \| D_1 \| avt_i \| R_u \| T_1),
+\label{eq:hard12}
+\end{align}
+with $H$ the counter-mode expansion of R3. The server validates $R_u$ (on the curve, not
+the point at infinity), draws $r_s$, sets $R_s = r_s G$ and $D_2 = h(avt_i \| SID_j \| R_s)$,
+and replies with $MS_3' = (D_2 \| R_s) \oplus H(avt_i \| D_1 \| T_2)$ and
+$MS_4' = h(D_2 \| R_s \| D_1 \| SK' \| T_2)$. With $Z = r_u R_s = r_s R_u$ both compute
+\begin{equation}
+SK' = h(avt_i \| R_u \| D_2 \| R_s \| SID_j \| D_1 \| Z),
+\label{eq:sk2}
+\end{equation}
+and erase their ephemeral scalars, so the hypothesis of Proposition~\ref{prop:fs} no longer
+holds. Cost: $2T_m$ per side and 160 bits on each of $MS_1$ and $MS_3$.
+
+\paragraph{R2, indexable login.} $MSG_1'$ gains a one-time pseudonym $P$, ratcheted as
+$P^{(k+1)} = h(P^{(k)} \| SK')$ once $MS_4'$ verifies. The server indexes every accepted
+pseudonym and keeps the current and next value, so a client whose $MSG_2$ was lost retries
+under the old one and is still resolved in one lookup. \rev{A single chain cannot serve an
+account used from several devices: each device ratchets its own copy, and all but the last
+to log in fall out of the two-value window (Sect.~\ref{sec:exp-robust}). Each device
+$d$ therefore has its own chain, $P_d^{(0)} = h(RID_i \| D_1 \| d)$, which the server
+indexes from registration; a device costs two stored pseudonyms.} Each $P$ is a fresh
+pseudorandom value used once, so unlinkability is kept. Cost: $1T_h$ per side and 160
+bits.
+
+\paragraph{R3, mask coverage.} The mask becomes $H(x) = h(x\|1) \| h(x\|2) \| \cdots$,
+truncated to the payload, for one extra hash per side; registration also binds a public
+salt, $r_i = h(w \| \mathit{salt})$, to separate enrolments. D5 is removed by
+authenticating the notification under the session key and checking the tag
+\emph{before} the session lookup, so a missing session and a bad tag look the same. D3 is a
+parameter question (Sect.~\ref{sec:exp-bio}).
+
+\paragraph{Analytical cost.} In the original's units login goes from $8T_h + T_f$ and
+$6T_h$ to $10T_h + 2T_m + T_f$ and $8T_h + 2T_m$, from 1312 to 1792 bits, and from
+21.08\,ms to 76.50\,ms combined; login energy on the three device profiles of Table~VII
+rises from 22.70 to 56.34\,mJ, 11.94 to 29.63\,mJ and 33.68 to 83.63\,mJ, and storage from
+3008 to 3648 bits \rev{for one device, plus 512 bits per further device}.
+
+\subsection{Security Analysis of the Hardened Protocol}\label{sec:hard-sec}
+
+\rev{\begin{theorem}\label{thm:hard}
+Let $\mathcal{A}$ run in time $t$ against the hardened login in the model of
+Sect.~\ref{sec:method}, making $q_s$ Send, $q_e$ Execute and $q_h$ hash queries. Then
+\begin{equation}
+\mathrm{Adv}_{\mathcal{A}} \le \frac{q_h^2}{|H|} + \frac{q_s}{2^{lb-1}|D|}
+ + 2(q_s + q_e)\,\mathrm{Adv}^{\mathrm{CDH}}_{\mathrm{P\text{-}256}}(t'),
+\label{eq:thm}
+\end{equation}
+including when $SS_j$ and $U_i$ are fully corrupted after the test session completes.
+\end{theorem}
+\begin{proof}[Sketch]
+$GM_0$ is the real game. $GM_1$ simulates the hash oracles and aborts on a collision,
+costing $q_h^2/|H|$ as in the original. $GM_2$ aborts if $\mathcal{A}$ produces a valid
+$MS_2'$ or $MS_4'$ for a session it did not relay, which without the server record needs
+the device's long-term values, and so an off-line guess of $(PW_i, r_i)$: the second term.
+$GM_3$ replaces $Z$ in the test session by a random point; a distinguisher yields $Z$ from
+$(R_u, R_s)$, a CDH solution, once the test session is guessed among $q_s + q_e$. In $GM_3$
+the key is a hash of an input with a uniform point $\mathcal{A}$ never sees, so its
+advantage is zero. A corruption after completion returns $RID_i$, $D_1$, $x_3$ and the
+device values but neither erased scalar, so $GM_3$ is unaffected: this is PFS.
+\end{proof}
+A machine-checked symbolic analysis complements the bound. Tamarin~1.12 models
+both logins under the threat model of Sect.~\ref{sec:method}, with each full-coverage mask
+as symmetric encryption under the hash key, timestamps as fresh public values and the replay
+cache as a uniqueness restriction. For the published login it verifies key secrecy and
+mutual authentication but \emph{falsifies} PFS for both parties, with the traces of
+Attack~1. For the hardened login all eight lemmas hold: executability, key secrecy for user
+and server, PFS for user and server, server authentication with key agreement, and
+injective authentication of the user, which excludes replay; a second model verifies
+unlinkability as observational equivalence between two logins by one user (the second
+under the ratcheted pseudonym) and logins by two users. Proofs take 20\,s, 37\,s and
+250\,s. Table~\ref{tab:security} gives the outcome per attack. The one attack neither
+version resists is inherent: whoever holds the shared long-term record can act as $SS_j$,
+or as $U_i$ towards $SS_j$, in \emph{later} sessions; PFS protects earlier ones.}
+
+\begin{table}[t]
+\caption{\rev{Security of both logins against the attacks named by the reviewers and
+others. T: Tamarin lemma; E: executed test; A: argument}}\label{tab:security}
+\centering\footnotesize
+\rev{\begin{tabular}{@{}>{\raggedright\arraybackslash}p{6.2cm}ccl@{}}
+\toprule
+Attack or property & Published & Hardened & Evidence \\
+\midrule
+Replay of $MSG_1$ (injective agreement) & resists & resists & T, E \\
+Replay or reflection of $MSG_2$ & resists & resists & T, E \\
+Man in the middle: modify or inject & resists & resists & T, E \\
+Impersonation of either side, no server record & resists & resists & T, E \\
+Known session key (another $SK$ revealed) & resists & resists & T, E \\
+Forward secrecy (full compromise afterwards) & \textbf{fails} & resists & T, E \\
+Server record taken before a session & fails & fails & T, E \\
+One of password, biometric, device leaked & resists & resists & T \\
+Device and password leaked, no face & $2^{16}$ trials & $2^{16}$ trials & E \\
+Unlinkability of logins & resists & resists & E; T for hardened \\
+Presence oracle through the notification & fails & resists & A, E \\
+Invalid or truncated $R_u$; stale pseudonym & -- & resists & E \\
+Forged-login denial of service & $\Theta(N)$ & $O(1)$ & A, E \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% =====================================================================
+\section{Experimental Results}\label{sec:exp}
+
+\subsection{Setup}\label{sec:exp-setup}
+
+All four phases are implemented in Python as a client and a Flask server
+(Table~\ref{tab:setup}), \rev{with SHA-256 for $h$, NIST P-256 for elliptic-curve
+operations, and two code-offset fuzzy extractors: Reed--Solomon for a simulated biometric
+and BCH$(63,16)$ for the camera path, which uses YuNet~\cite{wu2023yunet} and
+SFace~\cite{zhong2021sface} and keeps the 63 embedding dimensions of largest magnitude as
+sign bits.} \rev{Computation is timed in process, with no network, so that it compares with
+Table~V; end-to-end figures run the server as its own process over HTTP. The comparison
+schemes' figures in their own papers are not on this hardware, so each is also executed
+here as its sequence of primitive operations (Sect.~\ref{sec:sota}). The implementation,
+experiment scripts, Tamarin models and proof logs are available at
+\url{https://github.com/MappleLeafed/IT-429}.}
+
+\begin{table}[t]
+\caption{\rev{Experimental environment and measurement method}}\label{tab:setup}
+\centering\footnotesize
+\rev{\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{9.1cm}@{}}
+\toprule
+Hardware & Intel Core i7-13700H laptop; Linux virtual machine with 2 vCPUs and 3.8\,GB \\
+Software & Ubuntu 22.04.5, kernel 6.8; Python 3.10.12; cryptography 50.0.2 on OpenSSL;
+  OpenCV 5.0; galois 0.4.11; blspy 2.0.3; Flask 3.1 with waitress 3.0 (8 threads); SQLite
+  with indexed pseudonym table \\
+Primitives & $T_h$ SHA-256; $T_m$ P-256 scalar multiplication; $T_f$ BCH or Reed--Solomon
+  reproduction; $T_{bp}$ optimal ate pairing on BLS12-381 \\
+Timing & \texttt{perf\_counter\_ns}, warm-up, garbage collector off; 10 runs of $n$ calls
+  ($n$ = 60 to 20{,}000); mean with 95\% confidence interval ($t$, 9 df) and 95th
+  percentile of 500 single calls \\
+Network & Computation in process; end to end over loopback HTTP, server in its own process;
+  a proxy injects delay, $\pm$20\% jitter and message loss \\
+Biometric data & LFW deep-funneled~\cite{huang2007lfw}: 13{,}233 images, 5{,}749 people;
+  cross-age CALFW~\cite{zheng2017calfw}: 12{,}174 images; each with 10 folds of 300 genuine
+  and 300 impostor pairs \\
+Formal & Tamarin 1.12.0 with Maude 3.1 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Measured Cost of the Repairs}\label{sec:exp-cost}
+
+\rev{On this machine $T_h = 1.96$\,$\mu$s, $T_m = 65.6 \pm 9.1$\,$\mu$s,
+$T_f = 0.288$\,ms for the face path and $T_{bp} = 0.680$\,ms. The complete published
+login costs $0.306 \pm 0.003$\,ms on the device with the face path and
+$0.022$\,ms on the server; the hardened one $0.521 \pm 0.019$\,ms and $0.170 \pm
+0.019$\,ms. The repairs thus add 0.36\,ms per login (0.29\,ms with the simulated
+biometric), against 55.42\,ms projected from Table~IV, where $T_m$ is 15.6\,ms on the
+device and 12.1\,ms on the server; even a textbook double-and-add in Python takes
+8.2\,ms.} The published measurements are not wrong; the trade-off they imply depends on the
+elliptic-curve implementation, and with a current library the property given up costs a
+third of a millisecond.
+
+\subsection{Server Cost and Throughput}\label{sec:exp-scal}
+
+\rev{End to end (refer Fig.~\ref{fig:scal}a), a forged login against the published path
+costs 3.2\,ms at $N = 100$, 18\,ms at $10^3$, 142\,ms at $10^4$ and 1.39\,s at $10^5$, and
+a genuine one 42\,ms at $10^4$; the hardened path stays between 1.4 and 3.9\,ms at every
+size.} In process, the scan fits $7.13$\,$\mu$s$\,\times N$ with $R^2 = 0.99993$,
+matching Sect.~\ref{sec:ana-scal}. \rev{Under load at $N = 10^4$ (Fig.~\ref{fig:scal}b),
+the hardened server completes 196 logins per second with one client and saturates at about
+550 with four or more (95th-percentile latency 8 to 68\,ms), while the published one falls
+from 17.6 to 6.6 per second as clients are added, its 95th percentile reaching 5.2\,s.
+Both servers are CPython on 2 vCPUs, so absolute rates are lower bounds; the ratio is what
+the protocol decides.}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig3_scalability.pdf}
+\Description{Two log-scale line charts. Left: latency per login against registered users from 100 to 100,000; the published path's forged and genuine logins rise linearly to 1,387 and 58 ms, while the hardened path stays flat near 1.4 to 3.9 ms. Right: successful logins per second against 1 to 16 concurrent clients at 10,000 users; the hardened server rises from 196 to about 550 and stays there, the published one falls from 17.6 to 6.6.}
+\caption{\rev{End-to-end server behaviour, both login paths on one server. (a)~Latency per
+login against the number of registered users. (b)~Throughput against concurrent clients at
+$N = 10{,}000$}}
+\label{fig:scal}
+\end{figure}
+
+\subsection{Robustness}\label{sec:exp-robust}
+
+\rev{Table~\ref{tab:robust} runs the hardened login through a fault-injecting proxy.
+Delay is absorbed while delay plus clock offset stays inside the 30\,s freshness window,
+and a stale timestamp is rejected before the pseudonym moves, so it cannot desynchronise.
+Lost messages are absorbed by the two-value window: every login succeeds within three
+retries and no account desynchronises. The one failure is multi-device use with a single
+chain, which locked out all devices but one; per-device chains (R2) remove it.}
+
+\begin{table}[t]
+\caption{\rev{Hardened login under delay, clock offset, loss and multi-device use, at
+$N = 10{,}000$}}\label{tab:robust}
+\centering\footnotesize
+\rev{\begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.4cm}>{\raggedright\arraybackslash}p{6.4cm}@{}}
+\toprule
+Condition & Outcome \\
+\midrule
+One-way delay 0, 50, 100, 250, 500\,ms & All logins accepted; latency 2.8 to 1104\,ms \\
+Delay plus clock offset 29\,s / 31\,s & Accepted / rejected (window 30\,s), both versions \\
+$MSG_1$ lost, $q$ = 0.05, 0.1, 0.2 & 160 of 160 logins; 171 to 200 attempts; none desynchronised \\
+$MSG_2$ lost, $q$ = 0.05, 0.1, 0.2 & 160 of 160 logins; 167 to 195 attempts; none desynchronised \\
+2, 3, 4, 8 devices, one shared chain & 50, 42, 21, 18\% of logins succeed; 1, 2, 3, 7 devices locked out \\
+2, 3, 4, 8 devices, per-device chains & All logins succeed; none locked out \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Biometric Evaluation on LFW}\label{sec:exp-bio}
+
+\rev{The deployed face pipeline acquired a face in all 13,233 LFW images and in 12,166 of
+the 12,174 images of Cross-Age LFW (CALFW)~\cite{zheng2017calfw}, whose genuine pairs show
+the same person years apart. Each pair is
+decided as the fuzzy extractor decides it, accept if at most $t = 11$ of the 63 bits
+differ; on 150 sampled pairs this agreed with the real $\mathrm{Gen}/\mathrm{Rep}$ every
+time. Two centrings are evaluated: the deployed population mean, estimated on 40 other
+people, and one estimated on LFW's View~1 training people (Table~\ref{tab:bio}).}
+
+\begin{table}[t]
+\caption{\rev{Face fuzzy extractor, BCH$(63,16)$, $t = 11$, on LFW and on cross-age CALFW,
+against the first version's single-subject figures}}\label{tab:bio}
+\centering\footnotesize\setlength{\tabcolsep}{2.2pt}
+\rev{\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{LFW} & CALFW & First \\
+\cmidrule(lr){2-3}
+ & deployed & LFW-centred & deployed & version \\
+\midrule
+FRR, 10 folds & $24.3 \pm 2.2$\% & $39.3 \pm 3.7$\% & $61.5 \pm 2.3$\% & 26\% (model) \\
+FAR, 10 folds / $10^6$ impostor pairs & 0 / $1.5 \times 10^{-5}$ & 0 / $\le 3 \times 10^{-6}$ & 0 / -- & -- \\
+EER (threshold) & 2.3\% (19) & 1.9\% (23) & 11.7\% (20) & -- \\
+Bit error rate $p$, mean & 0.141 & 0.173 & 0.214 & 0.155 \\
+\quad 5--95\% range & 0.056--0.238 & 0.063--0.270 & 0.095--0.381 & -- \\
+Per-bit min-entropy $h$ & 0.56 & 0.92 & -- & 0.98 (synthetic) \\
+Effective bits $N_{\mathrm{eff}}$ of 63 & 62.4 & 60.4 & -- & 63 (assumed) \\
+Provable $lb$, by (\ref{eq:lb}) & 0 & 8.3 & 0 & 15 \\
+\bottomrule
+\end{tabular}}
+
+\smallskip{\raggedright\scriptsize \rev{The 5--95\% range is across people for LFW and across
+genuine pairs for CALFW. CALFW has the same people as LFW, so $h$ and $N_{\mathrm{eff}}$ are
+not re-estimated.}\par}
+\end{table}
+
+\rev{Across 1,680 people with two or more images and 55,452 genuine pairs the mean bit error
+rate is 0.141, close to the 0.155 measured on one subject in the first version, which it
+therefore confirms, with 5--95\% of people between 0.056 and 0.238. Bit correlation is
+weak: the mean absolute correlation between the 128 sign bits is 0.016 (maximum 0.093),
+and Daugman's degrees of freedom~\cite{daugman2004iris}, $N_{\mathrm{eff}} =
+\mu(1-\mu)/\sigma^2$ of the impostor distances, gives 60.4 to 62.4 of 63, so independence
+was nearly right. The per-bit min-entropy was not: 0.56 with the deployed centring and
+0.92 with LFW centring, against the synthetic 0.98. The provable $lb$ of the configured
+code is therefore 0 or 8.3 bits (10.7 if bits were independent), against 15 in the first
+version, and any positive value costs at least 19\% false rejections at $n = 63$
+(Fig.~\ref{fig:bio}b). False acceptance is near zero (Fig.~\ref{fig:bio}a) and SFace scores $99.1 \pm
+0.3$\% on View~2, so the weak link is the binarisation, not the embedding. Finally, the helper data caps $lb$ at $k$ whatever the face supplies:
+with the device's stored values and the password but no face, $r_i$ was recovered after
+47,988 of the $2^{16}$ codewords, in 0.57\,s.}
+
+\rev{Ageing is the larger source of drift. On CALFW $p$ rises to 0.214 (0.253 with LFW
+centring) and the configured code rejects $61.5 \pm 2.3$\% of genuine cross-age pairs
+(75.2\%), still accepting no impostor; a positive provable $lb$ at $n = 63$ would cost at
+least 75\% false rejections, and SFace itself falls from 99.1\% to $92.1 \pm 1.3$\%. Users
+must therefore be re-enrolled over time.}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig4_biometric.pdf}
+\Description{Left: histograms of bits differing out of 63 for genuine and impostor LFW pairs; genuine pairs peak near 7 bits, impostor pairs near 27, with the acceptance threshold at 11. Right: provable lb against false rejection rate for code lengths 63, 255 and 511 with the measured statistics; lb is zero until the false rejection rate exceeds about 19 percent, and the configured BCH(63,16) code sits at about 40 percent and 8 bits.}
+\caption{\rev{Face fuzzy extractor on LFW. (a)~Bits differing in genuine and impostor pairs,
+deployed centring. (b)~Provable $lb$ against false rejection rate for the best BCH code of
+each length, LFW centring}}
+\label{fig:bio}
+\end{figure}
+
+\subsection{Executed Attacks}\label{sec:exp-attack}
+
+\rev{The battery runs 50 tests, every login attack against both versions on one server: the
+33 of the first version and 17 new ones; Table~\ref{tab:security} lists their outcomes.}
+Exactly one result differs between the versions: Attack~1 recovers the published key,
+confirmed against $MS_4$, and fails against the hardened one. Of the eleven claims of
+Section~V-B, nine are upheld, three with a qualification, and two fail: off-line password
+guessing (claim~4) at the measured $lb$, and PFS (claim~6).
+
+\subsection{Threats to Validity}\label{sec:exp-threats}
+
+\rev{LFW and CALFW images are single frames, whereas the client averages five at enrolment
+and three at login, so deployed $p$ may be lower; the single-subject value with averaging,
+0.155, is close to the LFW mean. CALFW's age gaps are years but not controlled intervals,
+and $H_\infty(w)$ is estimated as $N_{\mathrm{eff}} h$. Timings come from one virtual machine
+and are also given in Table~IV units. The compared schemes are executed as operation
+sequences, with BLS12-381 assumed for their unstated pairing curve; a slower curve would only
+widen the margins. The unlinkability model covers two consecutive logins.}
+
+% =====================================================================
+\section{Comparison with the State of the Art}\label{sec:sota}
+
+Table~\ref{tab:sota} compares the hardened protocol with the base scheme and the five
+schemes of the original comparison. The base scheme is the cheapest on every cost dimension
+and the only one without a point multiplication, which by Proposition~\ref{prop:fs} is why
+PFS cannot hold for it. In the original's units the hardened protocol, at 76.50\,ms, is the
+cheapest of the six offering forward secrecy, 25.2\% below Patwe and
+Mane~\cite{patwe2024metaverse}, and the lowest in energy on all three device profiles.
+\rev{Executed on one machine, the order holds but the margin narrows: $0.578 \pm 0.004$\,ms,
+5.4\% below Ryu et al.~\cite{ryu2022metaverse} at 0.611\,ms, because a pairing costs
+0.68\,ms here against 21.8\,ms in Table~IV.} Server cost also becomes $O(1)$ where the
+base scheme's is $\Theta(N)$.
+
+\begin{table}[t]
+\caption{Comparison with the state of the art. The first three numeric columns are in the
+units of Tables~IV, VI and VIII of the base paper; \rev{the fourth executes every scheme's
+login on the machine of Table~\ref{tab:setup}}. Energy is for the first device profile of Table~VII of the base paper}\label{tab:sota}
+\centering\footnotesize\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lrrrrcc@{}}
+\toprule
+Scheme & \shortstack{Computation\\(ms)} & \shortstack{Commu-\\nication\\(bits)} &
+\shortstack{Energy\\(mJ)} & \rev{\shortstack{This\\machine\\(ms)}} & \shortstack{Server\\cost} &
+\shortstack{Forward\\secrecy} \\
+\midrule
+Son et al.~\cite{son2022digitaltwin} & 121.07 & 1856 & 67.32 & \rev{1.787} & n/r & claimed \\
+Li et al.~\cite{li2022mutualauth} & 202.33 & 2336 & 117.75 & \rev{2.206} & n/r & claimed \\
+Ryu et al.~\cite{ryu2022metaverse} & 123.20 & 1440 & 67.48 & \rev{0.611} & n/r & claimed \\
+Kim et al.~\cite{kim2023did} & 119.21 & 1600 & 67.37 & \rev{1.743} & n/r & claimed \\
+Patwe and Mane~\cite{patwe2024metaverse} & 102.25 & 1504 & 73.12 & \rev{1.267} & n/r & claimed \\
+Base scheme~\cite{chen2026avatar} & 21.08 & 1312 & 22.70 & \rev{0.318} & $\Theta(N)$ & no$^{\dagger}$ \\
+\textbf{This work} & 76.50 & 1792 & 56.34 & \rev{0.578} & $O(1)$ & \textbf{yes}$^{\dagger}$ \\
+\bottomrule
+\end{tabular}
+
+
+\smallskip{\raggedright\scriptsize Lower is better in the four numeric columns; `n/r':
+not reported. \rev{Energy is $U \cdot I \cdot t$ on the base paper's Table~VII, which gives
+mJ; the base paper prints $\mu$J.} $^{\dagger}$Analysed here, \rev{including in Tamarin};
+the other rows record their authors' claims.\par}
+\end{table}
+
+% =====================================================================
+\section{Conclusion}\label{sec:concl}
+
+Instantiating a first-image-commitment scheme for avatar authentication showed that three
+quantities its analysis leaves free each overturn a stated result. Perfect forward secrecy
+cannot hold for a login without public-key operations over values the server stores in the
+clear\rev{, as Tamarin confirms}. Server cost is linear in the user base, \rev{142\,ms per
+forged login at ten thousand users}. The bound's entropy parameter is a bit length where the
+proof needs an entropy, \rev{and on 5,749 people the configured face code provably holds 0
+to 8 bits, while ageing raises false rejections to 62\%}. A hardened protocol with ephemeral
+Diffie--Hellman, per-device pseudonym ratchets and counter-mode masks removes all five
+drawbacks, \rev{is verified in Tamarin for secrecy, forward secrecy, mutual authentication
+and unlinkability, costs under 0.4\,ms per login, keeps server cost constant and tolerates
+delay, loss and multi-device use}, and remains the cheapest forward-secret scheme compared.
+Future work is a quantiser that raises per-bit entropy without raising the error rate,
+\rev{a re-enrolment policy against ageing}, and an error-tolerant encoding of the avatar's
+appearance.
+
+\begin{credits}
+\rev{\subsubsection{\discintname}
+The authors have no competing interests to declare that are relevant to the content of
+this article.}
+\end{credits}
+
+\bibliographystyle{splncs04}
+\bibliography{refs}
+
+\end{document}
