@@ -38,25 +38,46 @@ blockchain = BlockchainSim()
 
 # Replay cache: MS2 (hex) -> time after which it can no longer pass the freshness check
 seen_login_msgs = {}
+_last_purge = 0.0
+
+
+# METAVERSE_AUTH_STORE=sqlite selects the indexed store of record_store.py, which the
+# end-to-end experiments use; the default JSON file is what the demo and tests run on.
+STORE = os.environ.get("METAVERSE_AUTH_STORE", "json").lower()
+
+
+def _sqlite():
+    import record_store
+
+    return record_store.get_store(DATA_DIR)
 
 
 def load_db():
     """Registered users: {HID_i: {avt_i, RID_i, D1, FI_i, x3}}."""
+    if STORE == "sqlite":
+        return _sqlite()
     return storage.read_json(LOCAL_DB_FILE)
 
 
 def save_db(data):
+    if STORE == "sqlite":
+        return  # the SQLite store writes through on assignment
     storage.write_json(LOCAL_DB_FILE, data)
 
 
 def load_sessions():
     """Unexpired login sessions: {avt_i: {SK, expires}}."""
+    if STORE == "sqlite":
+        return _sqlite().load_sessions()
     now = time.time()
     return {avt: s for avt, s in storage.read_json(SESSIONS_FILE).items() if s["expires"] > now}
 
 
 def save_session(avt_i, SK):
     """Records SK_Ui-SSj for the avatar; the avatar authentication phase encrypts under it."""
+    if STORE == "sqlite":
+        _sqlite().save_session(avt_i, SK.hex(), time.time() + SESSION_TTL)
+        return
     with storage.lock:
         sessions = load_sessions()
         sessions[avt_i] = {"SK": SK.hex(), "expires": time.time() + SESSION_TTL}
@@ -65,10 +86,15 @@ def save_session(avt_i, SK):
 
 def is_replay(MS2_hex, T1):
     """True if this exact login message was already accepted within its freshness window."""
+    global _last_purge
     now = time.time()
     with storage.lock:
-        for k in [k for k, until in seen_login_msgs.items() if until < now]:
-            del seen_login_msgs[k]
+        # Expired entries are purged at most once a second, so the cache costs O(1)
+        # amortised per login instead of a pass over every recent message.
+        if now - _last_purge >= 1.0:
+            for k in [k for k, until in seen_login_msgs.items() if until < now]:
+                del seen_login_msgs[k]
+            _last_purge = now
         if MS2_hex in seen_login_msgs:
             return True
         seen_login_msgs[MS2_hex] = T1 + TS_WINDOW
@@ -127,27 +153,44 @@ POINT_LEN = 33  # compressed SEC1 point on P-256
 PSEUDONYM_SEED = b"\x00"
 
 
-def initial_pseudonym(RID_i, D1):
-    """P^(0). Both sides derive it from the credentials registration already issues."""
-    return h(RID_i, D1, PSEUDONYM_SEED)
+# One account may be used from several devices. A single chain cannot serve them: each
+# device ratchets its own copy, so all but the last to log in fall out of the two-value
+# window for good (bench/loadtest.py devices). Each device therefore gets its own chain,
+# P_d^(0) = h(RID_i || D1 || d) for device slot d, all indexed; slot 0 is the original
+# single chain (P_cur, P_next), slots 1..PSEUDONYM_SLOTS-1 live in rec["slots"].
+PSEUDONYM_SLOTS = 8
+
+
+def initial_pseudonym(RID_i, D1, slot=0):
+    """P_d^(0). Both sides derive it from the credentials registration already issues."""
+    return h(RID_i, D1, PSEUDONYM_SEED if slot == 0 else bytes([slot]))
+
+
+def pseudonym_entries(rec):
+    """(pseudonym, slot) for every value the server accepts for this record."""
+    out = [(rec.get("P_cur"), 0), (rec.get("P_next"), 0)]
+    for d, pair in (rec.get("slots") or {}).items():
+        out += [(pair[0], int(d)), (pair[1], int(d))]
+    return [(P, d) for P, d in out if P]
 
 
 def find_login_by_pseudonym(db, P_hex):
     """
-    Resolves MSG1's pseudonym to one record, and returns (HID_i, record) or None.
+    Resolves MSG1's pseudonym to one record, and returns (HID_i, record, slot) or None.
 
     The index is rebuilt from the JSON store on each call because that is how this demo
     persists its state; a deployment would index the column. Either way the protocol
     forces exactly one per-record check, which is what Table V counts and what
     bench/scalability.py measures.
     """
+    if hasattr(db, "by_pseudonym"):  # the indexed store: one lookup
+        return db.by_pseudonym(P_hex)
     index = {}
     for HID_i, rec in db.items():
-        for field in ("P_cur", "P_next"):
-            if rec.get(field):
-                index[rec[field]] = HID_i
-    HID_i = index.get(P_hex)
-    return (HID_i, db[HID_i]) if HID_i is not None else None
+        for P, d in pseudonym_entries(rec):
+            index[P] = (HID_i, d)
+    hit = index.get(P_hex)
+    return (hit[0], db[hit[0]], hit[1]) if hit is not None else None
 
 
 def login_repaired(db, P_hex, MS1_bytes, MS2_bytes, T1):
@@ -165,7 +208,7 @@ def login_repaired(db, P_hex, MS1_bytes, MS2_bytes, T1):
     if found is None:
         print("[SERVER] [ERROR] Unknown pseudonym.")
         return {"error": "Authentication failed"}, 401
-    HID_i, rec = found
+    HID_i, rec, slot = found
     RID_i, D1 = bytes.fromhex(rec["RID_i"]), bytes.fromhex(rec["D1"])
 
     body = mask(MS1_bytes, RID_i, D1, T1)
@@ -206,7 +249,11 @@ def login_repaired(db, P_hex, MS1_bytes, MS2_bytes, T1):
 
     # Ratchet, keeping the pseudonym just used acceptable until the client proves it
     # received MSG2 by presenting the next one.
-    rec["P_cur"], rec["P_next"] = P_hex, h(bytes.fromhex(P_hex), SK).hex()
+    nxt = h(bytes.fromhex(P_hex), SK).hex()
+    if slot == 0:
+        rec["P_cur"], rec["P_next"] = P_hex, nxt
+    else:
+        rec["slots"][str(slot)] = [P_hex, nxt]
     db[HID_i] = rec
     save_db(db)
     save_session(avt_i, SK)
@@ -298,7 +345,10 @@ def register():
     # The blockchain only holds (HID_i, PK_i), so avt_i can only be checked locally.
     with storage.lock:
         db = load_db()
-        if HID_i in db or any(rec["avt_i"] == avt_i for rec in db.values()):
+        taken = db.by_avatar(avt_i) is not None if hasattr(db, "by_avatar") else any(
+            rec["avt_i"] == avt_i for rec in db.values()
+        )
+        if HID_i in db or taken:
             print("[SERVER] [ERROR] Avatar/Identity already registered locally.")
             return jsonify({"error": "Avatar/Identity already registered locally"}), 409
         if blockchain.retrieve(HID_i) is not None:
@@ -314,6 +364,8 @@ def register():
             "x3": x3.hex(),
             # R2: the first pseudonym, which the client derives from (RID_i, D1) itself
             "P_cur": initial_pseudonym(RID_i, D1).hex(),
+            # further devices of the same account, one chain each
+            "slots": {str(d): [initial_pseudonym(RID_i, D1, d).hex(), None] for d in range(1, PSEUDONYM_SLOTS)},
         }
         save_db(db)
         blockchain.upload(HID_i, PK_i_pem)
@@ -490,6 +542,8 @@ def blockchain_read(HID):
 
 
 def find_record_by_avatar(db, avt):
+    if hasattr(db, "by_avatar"):
+        return db.by_avatar(avt)
     for rec in db.values():
         if rec["avt_i"] == avt:
             return rec

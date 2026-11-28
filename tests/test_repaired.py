@@ -247,3 +247,25 @@ def test_symbolic_analysis_agrees_with_the_executed_attack():
         assert rows[(proto, "A1")]["can_forge_msg1"] is False
         # the control has to break everything, or secrecy above is vacuous
         assert rows[(proto, "A6")]["session_key_recoverable"] is True
+
+
+def test_each_device_keeps_its_own_pseudonym_chain(make_user):
+    """Several devices of one account, interleaved: no device falls out of its window."""
+    user = make_user()
+    rec = record_of(user)
+    RID_i, D1 = bytes.fromhex(rec["RID_i"]), bytes.fromhex(rec["D1"])
+    devices = {d: server.initial_pseudonym(RID_i, D1, d).hex() for d in (0, 1, 2, 3)}
+    order = [0, 1, 2, 3, 1, 1, 0, 3, 2, 2, 0, 1]
+    for d in order:
+        req, r_u, R_u = msg1(dict(rec, P_cur=devices[d]), user.avt)
+        body, status = server.login_repaired(
+            server.load_db(), req["P"], bytes.fromhex(req["MS1"]), bytes.fromhex(req["MS2"]), req["T1"]
+        )
+        assert status == 200, (d, body)
+        SK, ok = client_side(rec, user.avt, r_u, R_u, body)
+        assert ok
+        devices[d] = h(bytes.fromhex(devices[d]), SK).hex()  # this device ratchets only its own chain
+    # every device's current pseudonym still resolves, to its own slot
+    for d, P in devices.items():
+        found = server.find_login_by_pseudonym(server.load_db(), P)
+        assert found is not None and found[2] == d

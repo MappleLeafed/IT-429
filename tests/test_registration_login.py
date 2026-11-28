@@ -44,7 +44,7 @@ def test_registration_stores_only_paper_values(make_user):
     rec = server.find_record_by_avatar(server.load_db(), user.avt)
     # the paper's five values -- Img_i itself is never stored -- plus R2's pseudonym,
     # which the repair derives from two of them and so adds nothing a breach did not have
-    assert set(rec) == {"avt_i", "RID_i", "D1", "FI_i", "x3", "P_cur"}
+    assert set(rec) == {"avt_i", "RID_i", "D1", "FI_i", "x3", "P_cur", "slots"}
     assert (
         rec["P_cur"] == server.initial_pseudonym(bytes.fromhex(rec["RID_i"]), bytes.fromhex(rec["D1"])).hex()
     )
